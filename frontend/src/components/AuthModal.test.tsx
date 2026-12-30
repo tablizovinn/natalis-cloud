@@ -62,8 +62,22 @@ const SAMPLE_PLANS: BillingPlansResponse = {
   ],
 };
 
-function mockPlansFetch(plans: BillingPlansResponse = SAMPLE_PLANS) {
+function mockPlansFetch(
+  plans: BillingPlansResponse = SAMPLE_PLANS,
+  authConfig: { turnstile_enabled: boolean; turnstile_site_key: string | null } = {
+    turnstile_enabled: false,
+    turnstile_site_key: null,
+  },
+) {
   return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    if (url.includes('/api/v1/auth/config')) {
+      return Promise.resolve(
+        new Response(JSON.stringify(authConfig), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
     if (url.includes('/api/v1/billing/plans')) {
       return Promise.resolve(
         new Response(JSON.stringify(plans), {
@@ -248,6 +262,40 @@ describe('AuthModal', () => {
     expect(portalLink).toHaveAttribute(
       'href',
       'https://natalis.lemonsqueezy.com/billing?token=xyz',
+    );
+  });
+
+  it('blocks registration when Turnstile is enabled and no verification token is present', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockPlansFetch(SAMPLE_PLANS, {
+      turnstile_enabled: true,
+      turnstile_site_key: '0x4AAAAAA-test-key',
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthModal
+        open
+        initialTab="register"
+        account={null}
+        onClose={vi.fn()}
+        onAuthSuccess={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByLabelText('Human verification')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Email Address/i), 'bot@example.com');
+    await user.type(screen.getByLabelText(/Password/i), 'supersecret1');
+    await user.click(screen.getByRole('button', { name: 'Create Free Account' }));
+
+    expect(
+      await screen.findByText('Please complete the human verification check.'),
+    ).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/v1/auth/register',
+      expect.anything(),
     );
   });
 });

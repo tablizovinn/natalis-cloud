@@ -24,9 +24,9 @@ use crate::api::alerts::{
 use crate::api::billing::{BillingRuntime, billing_plans_handler, lemon_squeezy_webhook_handler};
 use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
-    AuthRuntime, authorize_and_route_ask, commit_ask_usage, create_vault_chart_handler,
-    delete_vault_chart_handler, list_vault_charts_handler, login_handler, logout_handler,
-    me_handler, register_handler, serve_reading_with_saas,
+    AuthRuntime, auth_config_handler, authorize_and_route_ask, commit_ask_usage,
+    create_vault_chart_handler, delete_vault_chart_handler, list_vault_charts_handler,
+    login_handler, logout_handler, me_handler, register_handler, serve_reading_with_saas,
 };
 use crate::astrology::composite::{CompositeChart, CompositeRequest, compute_composite_chart};
 use crate::astrology::config::{NodeMode, OrbTable};
@@ -59,7 +59,7 @@ use crate::interpreter::prompts::{
     build_transit_section_prompts,
 };
 use crate::interpreter::{InterpreterError, LlmInterpreter, QueueSnapshot};
-use crate::saas::{AlertsConfig, AuthService, BillingConfig};
+use crate::saas::{AlertsConfig, AuthService, BillingConfig, TurnstileConfig};
 use crate::time::{DstDisambiguation, LocalBirthInput, TimeError};
 use axum::extract::{ConnectInfo, Extension, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -111,6 +111,11 @@ pub struct ApiConfig {
     pub billing: BillingConfig,
     /// Resend email digest configuration for weekly Peak Transit alerts.
     pub alerts: AlertsConfig,
+    /// Trust proxy IP headers (`CF-Connecting-IP`, `X-Real-IP`, `X-Forwarded-For`).
+    /// Enable ONLY when running behind Cloudflare, Caddy, Fly.io, or another trusted reverse proxy.
+    pub trust_proxy_headers: bool,
+    /// Optional Cloudflare Turnstile bot protection config for free account signups.
+    pub turnstile: TurnstileConfig,
 }
 
 impl Default for ApiConfig {
@@ -126,8 +131,49 @@ impl Default for ApiConfig {
             auth: AuthService::ephemeral_random(false),
             billing: BillingConfig::default(),
             alerts: AlertsConfig::default(),
+            trust_proxy_headers: false,
+            turnstile: TurnstileConfig::default(),
         }
     }
+}
+
+/// Extract the effective client IP address for rate limiting and Turnstile checks.
+///
+/// When `trust_proxy_headers` is `false`, spoofable proxy headers are strictly ignored.
+/// When `true`, checks `CF-Connecting-IP` → `X-Real-IP` → first entry of `X-Forwarded-For`
+/// before falling back to the TCP peer address.
+#[must_use]
+pub fn extract_client_ip(
+    headers: &HeaderMap,
+    peer_ip: IpAddr,
+    trust_proxy_headers: bool,
+) -> IpAddr {
+    if !trust_proxy_headers {
+        return peer_ip;
+    }
+
+    for header_name in ["cf-connecting-ip", "x-real-ip"] {
+        if let Some(ip) = headers
+            .get(header_name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .and_then(|s| s.parse::<IpAddr>().ok())
+        {
+            return ip;
+        }
+    }
+
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .and_then(|s| s.parse::<IpAddr>().ok())
+    {
+        return ip;
+    }
+
+    peer_ip
 }
 
 /// Build the complete Axum [`Router`] with security headers (CSP, HSTS, nosniff, DENY),
@@ -141,6 +187,13 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     let trace = TraceLayer::new_for_http()
         .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
         .on_response(DefaultOnResponse::new().level(Level::INFO));
+
+    let trust_proxy = config.trust_proxy_headers;
+    let shared_http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
 
     let math_routes = Router::new()
         .route("/api/v1/locations/search", get(search_locations_handler))
@@ -157,7 +210,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         )
         .route("/api/v1/charts/composite", post(composite_chart_handler))
         .route_layer(middleware::from_fn_with_state(
-            api_limiter.clone(),
+            (api_limiter.clone(), trust_proxy),
             rate_limit_middleware,
         ));
 
@@ -189,11 +242,12 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         .route("/api/ai/ask", post(ask_chart_handler))
         .route("/api/ai/section", post(regenerate_section_handler))
         .route_layer(middleware::from_fn_with_state(
-            interpret_limiter,
+            (interpret_limiter, trust_proxy),
             rate_limit_middleware,
         ));
 
     let saas_routes = Router::new()
+        .route("/api/v1/auth/config", get(auth_config_handler))
         .route("/api/v1/auth/register", post(register_handler))
         .route("/api/v1/auth/login", post(login_handler))
         .route("/api/v1/auth/logout", post(logout_handler))
@@ -216,20 +270,23 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             post(send_test_transit_digest_handler),
         )
         .route_layer(middleware::from_fn_with_state(
-            api_limiter.clone(),
+            (api_limiter.clone(), trust_proxy),
             rate_limit_middleware,
         ));
 
     let auth_runtime = AuthRuntime {
         auth_required: config.auth_required,
         auth: config.auth.clone(),
+        turnstile: config.turnstile.clone(),
+        trust_proxy_headers: config.trust_proxy_headers,
+        http: shared_http.clone(),
     };
     let billing_runtime = BillingRuntime {
         config: config.billing.clone(),
     };
     let alerts_runtime = AlertsRuntime {
         config: config.alerts.clone(),
-        http: reqwest::Client::new(),
+        http: shared_http,
     };
 
     let mut router = Router::new()
@@ -263,12 +320,16 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         }
     }
 
+    let csp = if config.turnstile.is_enabled() {
+        "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
+    } else {
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
+    };
+
     router
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("content-security-policy"),
-            HeaderValue::from_static(
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
-            ),
+            HeaderValue::from_static(csp),
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("strict-transport-security"),
@@ -291,14 +352,15 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
 }
 
 async fn rate_limit_middleware(
-    State(limiter): State<IpRateLimiter>,
+    State((limiter, trust_proxy_headers)): State<(IpRateLimiter, bool)>,
     request: Request,
     next: Next,
 ) -> Response {
-    let client_ip = request
+    let peer_ip = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |ci| ci.0.ip());
+    let client_ip = extract_client_ip(request.headers(), peer_ip, trust_proxy_headers);
 
     match limiter.check(client_ip) {
         Ok(()) => next.run(request).await,
@@ -330,7 +392,13 @@ fn build_cors_layer(origin_str: &str) -> CorsLayer {
 
     CorsLayer::new()
         .allow_origin(allow_origin)
-        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([
             axum::http::header::CONTENT_TYPE,
             axum::http::header::ACCEPT,

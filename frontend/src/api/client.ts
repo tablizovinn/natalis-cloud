@@ -2,6 +2,7 @@
 
 import type {
   ApiErrorBody,
+  AuthConfigResponse,
   AuthResponse,
   BillingPlansResponse,
   ChartAskRequest,
@@ -203,10 +204,22 @@ export async function computeCompositeChart(
   return (await resp.json()) as CompositeChart;
 }
 
+export async function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfigResponse> {
+  const resp = await fetch(`${API_BASE}/api/v1/auth/config`, {
+    credentials: 'include',
+    signal,
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as AuthConfigResponse;
+}
+
 export async function registerAccount(payload: {
   email: string;
   password: string;
   display_name?: string;
+  turnstile_token?: string;
 }): Promise<AuthResponse> {
   const resp = await fetch(`${API_BASE}/api/v1/auth/register`, {
     method: 'POST',

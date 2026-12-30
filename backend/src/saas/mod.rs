@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod auth;
 pub mod billing;
 pub mod store;
+pub mod turnstile;
 
 pub use alerts::{
     AlertError, AlertsConfig, DueAlertTarget, RenderedDigest, TransitAlertPref,
@@ -30,4 +31,7 @@ pub use store::{
     create_user, current_period_ym, delete_saved_chart, find_user_by_email, find_user_by_id,
     get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
     record_reading_usage, save_cached_reading,
+};
+pub use turnstile::{
+    DEFAULT_TURNSTILE_VERIFY_URL, TurnstileConfig, TurnstileError, verify_turnstile_token,
 };

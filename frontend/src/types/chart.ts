@@ -786,3 +786,8 @@ export interface SaasErrorBanner {
   code: string;
   message: string;
 }
+
+export interface AuthConfigResponse {
+  turnstile_enabled: boolean;
+  turnstile_site_key: string | null;
+}

@@ -14,7 +14,9 @@ use natalis::interpreter::{
     DEFAULT_FREE_MODEL, DEFAULT_OPENROUTER_API_URL, DEFAULT_PRO_MODEL, LlmConfig, LlmInterpreter,
     LlmProviderMode,
 };
-use natalis::saas::{AlertsConfig, AuthService, BillingConfig, run_due_weekly_digest_batch};
+use natalis::saas::{
+    AlertsConfig, AuthService, BillingConfig, TurnstileConfig, run_due_weekly_digest_batch,
+};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -170,6 +172,14 @@ async fn run() -> Result<(), String> {
         });
     }
 
+    let trust_proxy_headers = parse_optional_bool_env("TRUST_PROXY_HEADERS", false)?;
+    let turnstile = load_turnstile_config_from_env();
+    info!(
+        trust_proxy_headers,
+        turnstile_enabled = turnstile.is_enabled(),
+        "initialized edge hardening config"
+    );
+
     let router = build_router(
         state,
         &ApiConfig {
@@ -179,6 +189,8 @@ async fn run() -> Result<(), String> {
             auth,
             billing,
             alerts,
+            trust_proxy_headers,
+            turnstile,
             ..Default::default()
         },
     );
@@ -201,9 +213,33 @@ async fn run() -> Result<(), String> {
 }
 
 async fn shutdown_signal() {
-    if let Err(err) = tokio::signal::ctrl_c().await {
-        error!("failed to install Ctrl+C handler: {err}");
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            error!("failed to install Ctrl+C handler: {err}");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(err) => {
+                error!("failed to install SIGTERM handler: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
     }
+
     info!("shutdown signal received");
 }
 
@@ -290,6 +326,15 @@ fn load_billing_config_from_env() -> BillingConfig {
         pro_monthly_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_PRO_MONTHLY"),
         pro_yearly_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_PRO_YEARLY"),
         chart_pass_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_CHART_PASS"),
+    }
+}
+
+fn load_turnstile_config_from_env() -> TurnstileConfig {
+    let default_cfg = TurnstileConfig::default();
+    TurnstileConfig {
+        site_key: non_empty_env("TURNSTILE_SITE_KEY"),
+        secret_key: non_empty_env("TURNSTILE_SECRET_KEY"),
+        verify_url: non_empty_env("TURNSTILE_VERIFY_URL").unwrap_or(default_cfg.verify_url),
     }
 }
 

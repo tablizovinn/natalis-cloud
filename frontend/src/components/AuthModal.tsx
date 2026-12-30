@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   NatalisApiError,
+  fetchAuthConfig,
   fetchBillingPlans,
   fetchTransitAlerts,
   listVaultCharts,
@@ -13,11 +14,13 @@ import {
   updateTransitAlerts,
 } from '../api/client';
 import type {
+  AuthConfigResponse,
   BillingPlansResponse,
   MeResponse,
   SavedChartRecord,
   TransitAlertsResponse,
 } from '../types/chart';
+import { TurnstileWidget } from './TurnstileWidget';
 
 interface AuthModalProps {
   open: boolean;
@@ -82,6 +85,9 @@ export function AuthModal({
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [billing, setBilling] = useState<BillingPlansResponse | null>(null);
   const [alerts, setAlerts] = useState<TransitAlertsResponse | null>(null);
   const [vaultCharts, setVaultCharts] = useState<SavedChartRecord[]>([]);
@@ -105,6 +111,13 @@ export function AuthModal({
       .catch(() => {
         if (!controller.signal.aborted) setBilling(null);
       });
+    if (!accountUserId) {
+      fetchAuthConfig(controller.signal)
+        .then(setAuthConfig)
+        .catch(() => {
+          if (!controller.signal.aborted) setAuthConfig(null);
+        });
+    }
     if (accountUserId && accountTier === 'pro') {
       fetchTransitAlerts(controller.signal)
         .then(setAlerts)
@@ -148,6 +161,13 @@ export function AuthModal({
       setErrorMsg('Password must be at least 8 characters.');
       return;
     }
+    const turnstileRequired = Boolean(
+      tab === 'register' && authConfig?.turnstile_enabled && authConfig.turnstile_site_key,
+    );
+    if (turnstileRequired && !turnstileToken) {
+      setErrorMsg('Please complete the human verification check.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -156,14 +176,19 @@ export function AuthModal({
           email: cleanEmail,
           password,
           display_name: displayName.trim() || undefined,
+          turnstile_token: turnstileToken ?? undefined,
         });
       } else {
         await loginAccount({ email: cleanEmail, password });
       }
       setPassword('');
+      setTurnstileToken(null);
       await onAuthSuccess();
       onClose();
     } catch (err) {
+      if (turnstileRequired) {
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (err instanceof NatalisApiError) {
         setErrorMsg(err.message);
       } else {
@@ -612,6 +637,16 @@ export function AuthModal({
                   required
                 />
               </div>
+
+              {tab === 'register' &&
+                authConfig?.turnstile_enabled &&
+                authConfig.turnstile_site_key && (
+                  <TurnstileWidget
+                    siteKey={authConfig.turnstile_site_key}
+                    resetKey={turnstileResetKey}
+                    onToken={setTurnstileToken}
+                  />
+                )}
 
               {errorMsg && (
                 <div className="alert alert-danger" role="alert">

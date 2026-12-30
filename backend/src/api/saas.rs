@@ -9,7 +9,7 @@
 //! - `POST   /api/v1/vault/charts`
 //! - `DELETE /api/v1/vault/charts/{id}`
 
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, extract_client_ip};
 use crate::interpreter::AiTier;
 use crate::interpreter::prompts::{ReadingStyle, SectionPrompt};
 use crate::saas::auth::{
@@ -24,14 +24,16 @@ use crate::saas::store::{
     find_user_by_id, get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
     record_reading_usage, save_cached_reading,
 };
+use crate::saas::turnstile::{TurnstileConfig, TurnstileError, verify_turnstile_token};
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::convert::Infallible;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -43,6 +45,15 @@ use uuid::Uuid;
 pub struct AuthRuntime {
     pub auth_required: bool,
     pub auth: AuthService,
+    pub turnstile: TurnstileConfig,
+    pub trust_proxy_headers: bool,
+    pub http: reqwest::Client,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthConfigResponse {
+    pub turnstile_enabled: bool,
+    pub turnstile_site_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +62,8 @@ pub struct RegisterRequest {
     pub password: String,
     #[serde(default)]
     pub display_name: String,
+    #[serde(default)]
+    pub turnstile_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,11 +135,34 @@ pub async fn require_user(
     }
 }
 
+pub async fn auth_config_handler(
+    Extension(auth_rt): Extension<AuthRuntime>,
+) -> Json<AuthConfigResponse> {
+    Json(AuthConfigResponse {
+        turnstile_enabled: auth_rt.turnstile.is_enabled(),
+        turnstile_site_key: auth_rt.turnstile.public_site_key(),
+    })
+}
+
 pub async fn register_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
+    let peer_ip = connect_info.map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |Extension(ci)| ci.0.ip());
+    let client_ip = extract_client_ip(&headers, peer_ip, auth_rt.trust_proxy_headers);
+
+    verify_turnstile_token(
+        &auth_rt.http,
+        &auth_rt.turnstile,
+        payload.turnstile_token.as_deref(),
+        Some(client_ip),
+    )
+    .await
+    .map_err(map_turnstile_error)?;
+
     let email = normalize_email(&payload.email).map_err(map_auth_error)?;
     validate_password(&payload.password).map_err(map_auth_error)?;
 
@@ -559,6 +595,26 @@ fn sse_response(stream: ReceiverStream<Result<Event, Infallible>>) -> Response {
                 .text("keep-alive"),
         )
         .into_response()
+}
+
+fn map_turnstile_error(err: TurnstileError) -> ApiError {
+    match err {
+        TurnstileError::MissingToken => ApiError::forbidden(
+            "captcha_failed",
+            "Please complete the human verification check.",
+        ),
+        TurnstileError::Rejected(_) => ApiError::forbidden(
+            "captcha_failed",
+            "Human verification failed. Please retry the check.",
+        ),
+        TurnstileError::Upstream(detail) => {
+            warn!(error = %detail, "Turnstile verification service error");
+            ApiError::forbidden(
+                "captcha_failed",
+                "Human verification service could not be reached. Please try again.",
+            )
+        }
+    }
 }
 
 fn map_auth_error(err: AuthError) -> ApiError {
