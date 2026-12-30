@@ -8,16 +8,23 @@
 use crate::api::saas::{AuthRuntime, require_user};
 use crate::api::{ApiError, AppState};
 use crate::saas::alerts::{
-    AlertError, AlertsConfig, TransitAlertPref, WeeklyPeakTransitHit, get_alert_pref,
-    mark_alert_sent, parse_saved_birth_input, render_weekly_digest_email,
-    scan_weekly_peak_transits, send_resend_email, upsert_alert_pref,
+    AlertError, AlertsConfig, TransitAlertPref, WeeklyPeakTransitHit, build_unsubscribe_url,
+    disable_alert_pref, get_alert_pref, mark_alert_sent, parse_saved_birth_input,
+    render_weekly_digest_email, scan_weekly_peak_transits, send_resend_email, upsert_alert_pref,
 };
 use crate::saas::store::{SaasError, list_saved_charts};
 use axum::Json;
-use axum::extract::{Extension, State};
-use axum::http::HeaderMap;
+use axum::extract::{Extension, Query, State};
+use axum::http::{HeaderMap, Method};
+use axum::response::{Html, IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct UnsubscribeQuery {
+    #[serde(default)]
+    pub token: String,
+}
 
 /// Runtime alerts config & HTTP client injected via Axum `Extension`.
 #[derive(Debug, Clone)]
@@ -170,18 +177,26 @@ pub async fn send_test_transit_digest_handler(
         ));
     };
 
+    let unsub_url = build_unsubscribe_url(&alerts_rt.config.app_url, &auth_rt.auth, user.id);
     let digest = render_weekly_digest_email(
         &user.display_name,
         &chart_label,
         &alerts_rt.config.app_url,
         hits,
+        unsub_url.as_deref(),
     );
     let hit_count = digest.hits.len();
 
     if alerts_rt.config.is_email_configured() {
-        send_resend_email(&alerts_rt.http, &alerts_rt.config, &user.email, &digest)
-            .await
-            .map_err(map_alert_error)?;
+        send_resend_email(
+            &alerts_rt.http,
+            &alerts_rt.config,
+            &user.email,
+            &digest,
+            unsub_url.as_deref(),
+        )
+        .await
+        .map_err(map_alert_error)?;
         let _ = mark_alert_sent(&state.pool, user.id).await;
         Ok(Json(SendTestDigestResponse {
             ok: true,
@@ -200,6 +215,32 @@ pub async fn send_test_transit_digest_handler(
             hit_count,
             hits: digest.hits,
         }))
+    }
+}
+
+/// Public 1-click unsubscribe endpoint (`GET` for humans, `POST` for RFC 8058 mail clients).
+pub async fn unsubscribe_transit_alerts_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    method: Method,
+    Query(query): Query<UnsubscribeQuery>,
+) -> Result<Response, ApiError> {
+    let user_id = auth_rt
+        .auth
+        .verify_unsubscribe_token(query.token.trim())
+        .map_err(|_| {
+            ApiError::unauthorized("invalid_token", "Invalid or expired unsubscribe link.")
+        })?;
+
+    disable_alert_pref(&state.pool, user_id)
+        .await
+        .map_err(|e| ApiError::internal("database_error", e.to_string()))?;
+
+    if method == Method::POST {
+        Ok(Json(serde_json::json!({ "ok": true, "unsubscribed": true })).into_response())
+    } else {
+        let html = "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Unsubscribed — Natalis</title></head><body style=\"margin:0;padding:48px 20px;background:#060913;color:#eef3ff;font-family:Inter,Segoe UI,Arial,sans-serif;text-align:center;\"><div style=\"max-width:480px;margin:0 auto;background:#0c1222;border:1px solid #26314c;border-radius:14px;padding:32px;\"><h1 style=\"margin:0 0 10px;color:#f5cb5c;font-size:22px;\">Alerts Paused</h1><p style=\"margin:0 0 20px;color:#cbd5e1;font-size:14px;line-height:1.5;\">You have been unsubscribed from Natalis Weekly Peak Transit emails. You can re-enable alerts anytime inside Account &amp; Billing.</p><a href=\"/\" style=\"display:inline-block;padding:10px 18px;border-radius:8px;background:#f5cb5c;color:#090e1c;text-decoration:none;font-weight:700;font-size:13px;\">Return to Natalis</a></div></body></html>";
+        Ok(Html(html).into_response())
     }
 }
 

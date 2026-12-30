@@ -181,8 +181,8 @@ pub async fn create_user(
 ) -> Result<UserRecord, SaasError> {
     let id = Uuid::new_v4();
     let res = sqlx::query(
-        "INSERT INTO users (id, email, password_hash, display_name, tier) \
-         VALUES ($1, $2, $3, $4, 'free') \
+        "INSERT INTO users (id, email, password_hash, display_name, tier, terms_accepted_at) \
+         VALUES ($1, $2, $3, $4, 'free', NOW()) \
          RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits",
     )
     .bind(id)
@@ -199,6 +199,15 @@ pub async fn create_user(
         }
         Err(other) => Err(SaasError::Database(other)),
     }
+}
+
+/// Permanently delete a user account (cascading vault charts, usage ledger, subscriptions, and alert prefs).
+pub async fn delete_user(pool: &PgPool, user_id: Uuid) -> Result<(), SaasError> {
+    sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Look up a user by normalized email.

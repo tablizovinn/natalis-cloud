@@ -48,6 +48,13 @@ import {
   matchSeoRoute,
   type SeoRouteConfig,
 } from './utils/seoRoutes';
+import {
+  LEGAL_ROUTES,
+  applyLegalDocumentMeta,
+  matchLegalRoute,
+  type LegalRouteConfig,
+} from './utils/legalRoutes';
+import { LegalPage } from './components/LegalPage';
 import type {
   AskEngine,
   AskFocusContext,
@@ -160,7 +167,12 @@ export function App() {
     () => (typeof window !== 'undefined' ? matchSeoRoute(window.location.pathname) : null),
     [],
   );
+  const initialLegalRoute = useMemo(
+    () => (typeof window !== 'undefined' ? matchLegalRoute(window.location.pathname) : null),
+    [],
+  );
   const [seoRoute, setSeoRoute] = useState<SeoRouteConfig | null>(initialSeoRoute);
+  const [legalRoute, setLegalRoute] = useState<LegalRouteConfig | null>(initialLegalRoute);
   const initialNow = useMemo(() => nowLocalParts(), []);
   const [activeSection, setActiveSection] = useState<SectionTab>('chart');
   const [activeEngine, setActiveEngine] = useState<AskEngine>(initialSeoRoute?.engine ?? 'natal');
@@ -370,12 +382,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applySeoDocumentMeta(seoRoute);
-  }, [seoRoute]);
+    if (legalRoute) {
+      applyLegalDocumentMeta(legalRoute);
+    } else {
+      applySeoDocumentMeta(seoRoute);
+    }
+  }, [seoRoute, legalRoute]);
 
   useEffect(() => {
     const onPopState = () => {
-      const next = matchSeoRoute(window.location.pathname);
+      const nextLegal = matchLegalRoute(window.location.pathname);
+      setLegalRoute(nextLegal);
+      const next = nextLegal ? null : matchSeoRoute(window.location.pathname);
       setSeoRoute(next);
       if (next) {
         setActiveEngine(next.engine);
@@ -388,12 +406,14 @@ export function App() {
 
   const navigateSeoRoute = useCallback((path: string) => {
     window.history.pushState({}, '', path);
-    const next = matchSeoRoute(path);
+    const nextLegal = matchLegalRoute(path);
+    setLegalRoute(nextLegal);
+    const next = nextLegal ? null : matchSeoRoute(path);
     setSeoRoute(next);
     if (next) {
       setActiveEngine(next.engine);
       setActiveSection('chart');
-    } else {
+    } else if (!nextLegal) {
       setActiveEngine('natal');
       setActiveSection('chart');
     }
@@ -717,31 +737,37 @@ export function App() {
         </div>
       </header>
 
-      {seoRoute && (
-        <section className="card seo-intro-banner no-print" aria-label={seoRoute.heading}>
-          <div className="seo-intro-copy">
-            <h2>{seoRoute.heading}</h2>
-            <p className="muted">{seoRoute.lead}</p>
-          </div>
-          <div className="seo-intro-links">
-            {SEO_ROUTES.map((r) => (
-              <a
-                key={r.path}
-                href={r.path}
-                className={r.path === seoRoute.path ? 'btn-chip btn-chip-active' : 'btn-chip'}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateSeoRoute(r.path);
-                }}
-              >
-                {r.shortLabel}
-              </a>
-            ))}
-          </div>
-        </section>
-      )}
+      {legalRoute ? (
+        <main className="legal-main">
+          <LegalPage route={legalRoute} onNavigate={navigateSeoRoute} />
+        </main>
+      ) : (
+        <>
+          {seoRoute && (
+            <section className="card seo-intro-banner no-print" aria-label={seoRoute.heading}>
+              <div className="seo-intro-copy">
+                <h2>{seoRoute.heading}</h2>
+                <p className="muted">{seoRoute.lead}</p>
+              </div>
+              <div className="seo-intro-links">
+                {SEO_ROUTES.map((r) => (
+                  <a
+                    key={r.path}
+                    href={r.path}
+                    className={r.path === seoRoute.path ? 'btn-chip btn-chip-active' : 'btn-chip'}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateSeoRoute(r.path);
+                    }}
+                  >
+                    {r.shortLabel}
+                  </a>
+                ))}
+              </div>
+            </section>
+          )}
 
-      <main
+          <main
         className={`bento-workspace ${
           activeSection === 'ai'
             ? `ai-split-workspace ${qaPaneCollapsed ? 'ai-split-qa-collapsed' : ''}`
@@ -1364,10 +1390,24 @@ export function App() {
           </div>
         )}
       </main>
+        </>
+      )}
 
       <footer className="site-footer">
         <div className="footer-links no-print" aria-label="Calculator landing pages">
           {SEO_ROUTES.map((r) => (
+            <a
+              key={r.path}
+              href={r.path}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateSeoRoute(r.path);
+              }}
+            >
+              {r.shortLabel}
+            </a>
+          ))}
+          {LEGAL_ROUTES.map((r) => (
             <a
               key={r.path}
               href={r.path}

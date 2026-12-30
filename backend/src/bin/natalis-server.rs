@@ -162,12 +162,15 @@ async fn run() -> Result<(), String> {
         let cron_ephe = Arc::clone(&ephemeris);
         let cron_http = reqwest::Client::new();
         let cron_cfg = alerts.clone();
+        let cron_auth = auth.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(6 * 60 * 60));
             loop {
                 interval.tick().await;
-                let _ = run_due_weekly_digest_batch(&cron_pool, &cron_ephe, &cron_http, &cron_cfg)
-                    .await;
+                let _ = run_due_weekly_digest_batch(
+                    &cron_pool, &cron_ephe, &cron_http, &cron_cfg, &cron_auth,
+                )
+                .await;
             }
         });
     }

@@ -166,6 +166,48 @@ impl AuthService {
         let secure = if self.cookie_secure { "; Secure" } else { "" };
         format!("{SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{secure}")
     }
+
+    /// Issue a domain-separated HMAC-SHA256 unsubscribe token for automated alert emails.
+    ///
+    /// Uses an `"unsub:"` prefix so session tokens and unsubscribe tokens can never be interchanged.
+    pub fn issue_unsubscribe_token(&self, user_id: Uuid) -> Result<String, AuthError> {
+        let id_str = user_id.to_string();
+        let payload_b64 = URL_SAFE_NO_PAD.encode(id_str.as_bytes());
+        let mut mac =
+            HmacSha256::new_from_slice(&self.secret).map_err(|_| AuthError::SigningFailed)?;
+        mac.update(b"unsub:");
+        mac.update(payload_b64.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        Ok(format!("{payload_b64}.{sig_b64}"))
+    }
+
+    /// Verify a domain-separated email unsubscribe token in constant time.
+    pub fn verify_unsubscribe_token(&self, token: &str) -> Result<Uuid, AuthError> {
+        let (payload_b64, sig_b64) = token.split_once('.').ok_or(AuthError::InvalidToken)?;
+        if payload_b64.is_empty() || sig_b64.is_empty() || sig_b64.contains('.') {
+            return Err(AuthError::InvalidToken);
+        }
+
+        let sig_bytes = URL_SAFE_NO_PAD
+            .decode(sig_b64)
+            .map_err(|_| AuthError::InvalidToken)?;
+
+        let mut mac =
+            HmacSha256::new_from_slice(&self.secret).map_err(|_| AuthError::SigningFailed)?;
+        mac.update(b"unsub:");
+        mac.update(payload_b64.as_bytes());
+        let expected = mac.finalize().into_bytes();
+
+        if sig_bytes.len() != expected.len() || expected.ct_eq(&sig_bytes).unwrap_u8() != 1 {
+            return Err(AuthError::InvalidToken);
+        }
+
+        let payload_bytes = URL_SAFE_NO_PAD
+            .decode(payload_b64)
+            .map_err(|_| AuthError::InvalidToken)?;
+        let id_str = std::str::from_utf8(&payload_bytes).map_err(|_| AuthError::InvalidToken)?;
+        Uuid::parse_str(id_str).map_err(|_| AuthError::InvalidToken)
+    }
 }
 
 /// Extract a session token from `Authorization: Bearer <token>` or the `natalis_session` cookie.
@@ -268,6 +310,23 @@ mod tests {
 
         let dbg = format!("{svc:?}");
         assert!(dbg.contains("[REDACTED]"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsubscribe_token_round_trip_and_domain_separation() -> Result<(), AuthError> {
+        let svc = AuthService::new(b"0123456789abcdef0123456789abcdef".to_vec(), false)?;
+        let uid = Uuid::new_v4();
+        let unsub_tok = svc.issue_unsubscribe_token(uid)?;
+        assert_eq!(svc.verify_unsubscribe_token(&unsub_tok)?, uid);
+
+        let tampered = format!("{unsub_tok}x");
+        assert!(svc.verify_unsubscribe_token(&tampered).is_err());
+
+        // Session tokens must never verify as unsubscribe tokens (or vice versa).
+        let session_tok = svc.issue_token(uid, "maya@example.com")?;
+        assert!(svc.verify_unsubscribe_token(&session_tok).is_err());
+        assert!(svc.verify_token(&unsub_tok).is_err());
         Ok(())
     }
 

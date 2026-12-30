@@ -153,6 +153,7 @@ async fn turnstile_disabled_allows_registration_and_keeps_strict_csp()
                     serde_json::json!({
                         "email": email,
                         "password": "TestPassword123!",
+                        "accept_terms": true,
                     })
                     .to_string(),
                 ))?,
@@ -218,6 +219,7 @@ async fn turnstile_enabled_enforces_token_and_updates_csp() -> Result<(), Box<dy
                     serde_json::json!({
                         "email": email,
                         "password": "TestPassword123!",
+                        "accept_terms": true,
                     })
                     .to_string(),
                 ))?,
@@ -242,6 +244,7 @@ async fn turnstile_enabled_enforces_token_and_updates_csp() -> Result<(), Box<dy
                         "email": email,
                         "password": "TestPassword123!",
                         "turnstile_token": "bogus-token",
+                        "accept_terms": true,
                     })
                     .to_string(),
                 ))?,
@@ -262,6 +265,7 @@ async fn turnstile_enabled_enforces_token_and_updates_csp() -> Result<(), Box<dy
                         "email": email,
                         "password": "TestPassword123!",
                         "turnstile_token": "valid-test-token",
+                        "accept_terms": true,
                     })
                     .to_string(),
                 ))?,

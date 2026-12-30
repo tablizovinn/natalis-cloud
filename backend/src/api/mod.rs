@@ -19,14 +19,15 @@ pub mod saas;
 
 use crate::api::alerts::{
     AlertsRuntime, get_transit_alerts_handler, send_test_transit_digest_handler,
-    update_transit_alerts_handler,
+    unsubscribe_transit_alerts_handler, update_transit_alerts_handler,
 };
 use crate::api::billing::{BillingRuntime, billing_plans_handler, lemon_squeezy_webhook_handler};
 use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
     AuthRuntime, auth_config_handler, authorize_and_route_ask, commit_ask_usage,
-    create_vault_chart_handler, delete_vault_chart_handler, list_vault_charts_handler,
-    login_handler, logout_handler, me_handler, register_handler, serve_reading_with_saas,
+    create_vault_chart_handler, delete_account_handler, delete_vault_chart_handler,
+    list_vault_charts_handler, login_handler, logout_handler, me_handler, register_handler,
+    serve_reading_with_saas,
 };
 use crate::astrology::composite::{CompositeChart, CompositeRequest, compute_composite_chart};
 use crate::astrology::config::{NodeMode, OrbTable};
@@ -251,7 +252,10 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         .route("/api/v1/auth/register", post(register_handler))
         .route("/api/v1/auth/login", post(login_handler))
         .route("/api/v1/auth/logout", post(logout_handler))
-        .route("/api/v1/auth/me", get(me_handler))
+        .route(
+            "/api/v1/auth/me",
+            get(me_handler).delete(delete_account_handler),
+        )
         .route(
             "/api/v1/vault/charts",
             get(list_vault_charts_handler).post(create_vault_chart_handler),
@@ -268,6 +272,10 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         .route(
             "/api/v1/alerts/transits/send-test",
             post(send_test_transit_digest_handler),
+        )
+        .route(
+            "/api/v1/alerts/transits/unsubscribe",
+            get(unsubscribe_transit_alerts_handler).post(unsubscribe_transit_alerts_handler),
         )
         .route_layer(middleware::from_fn_with_state(
             (api_limiter.clone(), trust_proxy),
@@ -306,13 +314,17 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     if let Some(ref dist_dir) = config.frontend_dist {
         let index_file = dist_dir.join("index.html");
         if dist_dir.is_dir() && index_file.is_file() {
-            for seo_path in [
+            for spa_path in [
                 "/free-birth-chart",
                 "/synastry-calculator",
                 "/sidereal-chart",
                 "/solar-return-calculator",
+                "/legal/terms",
+                "/legal/privacy",
+                "/legal/refunds",
+                "/legal/disclaimer",
             ] {
-                router = router.route_service(seo_path, ServeFile::new(&index_file));
+                router = router.route_service(spa_path, ServeFile::new(&index_file));
             }
             let static_service =
                 ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_file));

@@ -57,6 +57,7 @@ test.describe('Natalis Cloud Phase 2 SaaS E2E (Auth, Cloud Vault, Quotas, Cache 
     await authDialog.getByLabel(/Display Name/i).fill(displayName);
     await authDialog.getByLabel(/Email Address/i).fill(uniqueEmail);
     await authDialog.getByLabel(/Password/i).fill(password);
+    await authDialog.getByRole('checkbox', { name: /at least 18 years old/i }).click();
     await authDialog.getByRole('button', { name: 'Create Free Account' }).click();
 
     await expect(authDialog).toHaveCount(0);

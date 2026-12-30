@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   NatalisApiError,
+  deleteAccount,
   fetchAuthConfig,
   fetchBillingPlans,
   fetchTransitAlerts,
@@ -82,6 +83,8 @@ export function AuthModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -101,6 +104,8 @@ export function AuthModal({
     setTab(initialTab);
     setErrorMsg(null);
     setAlertStatusMsg(null);
+    setAcceptTerms(false);
+    setConfirmDeleteOpen(false);
   }, [initialTab, open]);
 
   useEffect(() => {
@@ -161,6 +166,10 @@ export function AuthModal({
       setErrorMsg('Password must be at least 8 characters.');
       return;
     }
+    if (tab === 'register' && !acceptTerms) {
+      setErrorMsg('Please accept the Terms of Service, Privacy Policy, and Disclaimer to continue.');
+      return;
+    }
     const turnstileRequired = Boolean(
       tab === 'register' && authConfig?.turnstile_enabled && authConfig.turnstile_site_key,
     );
@@ -177,6 +186,7 @@ export function AuthModal({
           password,
           display_name: displayName.trim() || undefined,
           turnstile_token: turnstileToken ?? undefined,
+          accept_terms: true,
         });
       } else {
         await loginAccount({ email: cleanEmail, password });
@@ -208,6 +218,21 @@ export function AuthModal({
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to sign out.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await deleteAccount();
+      setConfirmDeleteOpen(false);
+      onSignedOut();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete account.');
     } finally {
       setSubmitting(false);
     }
@@ -544,6 +569,52 @@ export function AuthModal({
               </div>
             )}
 
+            <div className="delete-account-box">
+              {!confirmDeleteOpen ? (
+                <div className="delete-account-row">
+                  <span className="muted">Permanently erase your account &amp; Cloud Vault</span>
+                  <button
+                    type="button"
+                    className="btn-chip delete-account-trigger"
+                    disabled={submitting}
+                    onClick={() => setConfirmDeleteOpen(true)}
+                  >
+                    Delete Account
+                  </button>
+                </div>
+              ) : (
+                <div className="delete-account-confirm">
+                  <p className="muted">
+                    This permanently deletes your profile, saved Cloud Vault charts, and transit
+                    alert settings.{' '}
+                    {isPro && (
+                      <strong>
+                        Cancel your active Lemon Squeezy subscription first via Manage Billing.
+                      </strong>
+                    )}
+                  </p>
+                  <div className="delete-account-actions">
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={submitting}
+                      onClick={() => void handleDeleteAccount()}
+                    >
+                      {submitting ? 'Deleting…' : 'Confirm Permanent Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      disabled={submitting}
+                      onClick={() => setConfirmDeleteOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {errorMsg && (
               <div className="alert alert-danger" role="alert">
                 {errorMsg}
@@ -637,6 +708,31 @@ export function AuthModal({
                   required
                 />
               </div>
+
+              {tab === 'register' && (
+                <label className="auth-clickwrap">
+                  <input
+                    type="checkbox"
+                    checked={acceptTerms}
+                    onChange={(e) => setAcceptTerms(e.target.checked)}
+                  />
+                  <span>
+                    I confirm I am at least 18 years old and agree to the{' '}
+                    <a href="/legal/terms" target="_blank" rel="noreferrer">
+                      Terms of Service
+                    </a>
+                    ,{' '}
+                    <a href="/legal/privacy" target="_blank" rel="noreferrer">
+                      Privacy Policy
+                    </a>
+                    , and{' '}
+                    <a href="/legal/disclaimer" target="_blank" rel="noreferrer">
+                      Disclaimer
+                    </a>
+                    .
+                  </span>
+                </label>
+              )}
 
               {tab === 'register' &&
                 authConfig?.turnstile_enabled &&

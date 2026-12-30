@@ -79,6 +79,7 @@ test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
     await page.getByRole('tab', { name: 'Create Free Account' }).click();
     await page.getByLabel(/Email Address/i).fill(uniqueEmail);
     await page.getByLabel(/Password/i).fill('TestPassword123!');
+    await page.getByRole('checkbox', { name: /at least 18 years old/i }).click();
     await page.getByRole('button', { name: 'Create Free Account' }).click();
     await expect(page.locator('.account-pill')).toContainText('FREE');
 
@@ -124,5 +125,35 @@ test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
 
     await page.getByRole('button', { name: 'Send Test Digest' }).click();
     await expect(page.locator('.alerts-status')).toContainText(/Preview ready/i);
+  });
+
+  test('serves all 4 legal compliance pages at HTTP 200 with footer links', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const checks: Array<{ path: string; title: RegExp; heading: string }> = [
+      { path: '/legal/terms', title: /Terms of Service/i, heading: 'Terms of Service' },
+      { path: '/legal/privacy', title: /Privacy Policy/i, heading: 'Privacy Policy' },
+      {
+        path: '/legal/refunds',
+        title: /Refund, Billing & Cancellation Policy/i,
+        heading: 'Refund, Billing & Cancellation Policy',
+      },
+      {
+        path: '/legal/disclaimer',
+        title: /Astrology & AI Disclaimer/i,
+        heading: 'Astrology & AI Disclaimer',
+      },
+    ];
+
+    for (const item of checks) {
+      expect((await page.goto(item.path))?.status()).toBe(200);
+      await expect(page).toHaveTitle(item.title);
+      await expect(page.locator('#legal-page-heading')).toHaveText(item.heading);
+    }
+
+    const footer = page.locator('.site-footer');
+    await expect(footer.getByRole('link', { name: 'Terms' })).toBeVisible();
+    await expect(footer.getByRole('link', { name: 'Privacy' })).toBeVisible();
+    await expect(footer.getByRole('link', { name: 'Refunds' })).toBeVisible();
+    await expect(footer.getByRole('link', { name: 'Disclaimer' })).toBeVisible();
   });
 });

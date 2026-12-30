@@ -123,7 +123,8 @@ async fn register_and_optionally_save_chart(
                     serde_json::json!({
                         "email": email,
                         "password": "super-secure-password",
-                        "display_name": "Transit Alert Tester"
+                        "display_name": "Transit Alert Tester",
+                        "accept_terms": true
                     })
                     .to_string(),
                 ))?,

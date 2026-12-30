@@ -311,6 +311,11 @@ export function ChartAskPanel({
           )}
         </div>
       </div>
+
+      <p className="ai-legal-note muted">
+        AI answers are for entertainment and self-reflection only — not medical, legal, or
+        financial advice.
+      </p>
     </div>
   );
 }

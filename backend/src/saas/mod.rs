@@ -11,9 +11,9 @@ pub mod turnstile;
 
 pub use alerts::{
     AlertError, AlertsConfig, DueAlertTarget, RenderedDigest, TransitAlertPref,
-    WeeklyPeakTransitHit, get_alert_pref, mark_alert_sent, parse_saved_birth_input,
-    render_weekly_digest_email, run_due_weekly_digest_batch, scan_weekly_peak_transits,
-    send_resend_email, upsert_alert_pref,
+    WeeklyPeakTransitHit, build_unsubscribe_url, disable_alert_pref, get_alert_pref,
+    mark_alert_sent, parse_saved_birth_input, render_weekly_digest_email,
+    run_due_weekly_digest_batch, scan_weekly_peak_transits, send_resend_email, upsert_alert_pref,
 };
 
 pub use auth::{AuthError, AuthService, SESSION_COOKIE_NAME, SessionClaims};
@@ -28,8 +28,8 @@ pub use store::{
     FREE_MONTHLY_PREVIEWS, PRO_MONTHLY_ASKS, PRO_MONTHLY_REPORTS, PublicUser, SaasError,
     SavedChartRecord, TierLimits, UsageSnapshot, UserRecord, authorize_ai_ask,
     authorize_ai_reading, compute_reading_cache_key, count_saved_charts, create_saved_chart,
-    create_user, current_period_ym, delete_saved_chart, find_user_by_email, find_user_by_id,
-    get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
+    create_user, current_period_ym, delete_saved_chart, delete_user, find_user_by_email,
+    find_user_by_id, get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
     record_reading_usage, save_cached_reading,
 };
 pub use turnstile::{

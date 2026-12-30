@@ -20,9 +20,9 @@ use crate::saas::billing::{SubscriptionSummary, get_latest_subscription};
 use crate::saas::store::{
     CachedReading, CachedSection, PublicUser, SaasError, SavedChartRecord, TierLimits,
     UsageSnapshot, UserRecord, authorize_ai_ask, authorize_ai_reading, compute_reading_cache_key,
-    create_saved_chart, create_user, current_period_ym, delete_saved_chart, find_user_by_email,
-    find_user_by_id, get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
-    record_reading_usage, save_cached_reading,
+    create_saved_chart, create_user, current_period_ym, delete_saved_chart, delete_user,
+    find_user_by_email, find_user_by_id, get_cached_reading, get_or_create_usage,
+    list_saved_charts, record_ask_usage, record_reading_usage, save_cached_reading,
 };
 use crate::saas::turnstile::{TurnstileConfig, TurnstileError, verify_turnstile_token};
 use axum::Json;
@@ -64,6 +64,8 @@ pub struct RegisterRequest {
     pub display_name: String,
     #[serde(default)]
     pub turnstile_token: Option<String>,
+    #[serde(default)]
+    pub accept_terms: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,6 +167,13 @@ pub async fn register_handler(
 
     let email = normalize_email(&payload.email).map_err(map_auth_error)?;
     validate_password(&payload.password).map_err(map_auth_error)?;
+    if !payload.accept_terms {
+        return Err(ApiError::unprocessable(
+            "terms_required",
+            "You must confirm you are at least 18 years old and agree to the Terms of Service, Privacy Policy, and Disclaimer.",
+            None,
+        ));
+    }
 
     let password_hash = hash_password(&payload.password).map_err(map_auth_error)?;
     let user = create_user(&state.pool, &email, &password_hash, &payload.display_name)
@@ -261,6 +270,27 @@ pub async fn logout_handler(Extension(auth_rt): Extension<AuthRuntime>) -> Respo
         resp.headers_mut().append(header::SET_COOKIE, cookie);
     }
     resp
+}
+
+pub async fn delete_account_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    delete_user(&state.pool, user.id)
+        .await
+        .map_err(map_saas_error)?;
+
+    let mut resp = (
+        StatusCode::OK,
+        Json(serde_json::json!({ "ok": true, "deleted": true })),
+    )
+        .into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&auth_rt.auth.build_clear_cookie()) {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
 }
 
 pub async fn me_handler(

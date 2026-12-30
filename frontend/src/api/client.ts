@@ -220,6 +220,7 @@ export async function registerAccount(payload: {
   password: string;
   display_name?: string;
   turnstile_token?: string;
+  accept_terms: boolean;
 }): Promise<AuthResponse> {
   const resp = await fetch(`${API_BASE}/api/v1/auth/register`, {
     method: 'POST',
@@ -252,6 +253,16 @@ export async function loginAccount(payload: {
 export async function logoutAccount(): Promise<void> {
   const resp = await fetch(`${API_BASE}/api/v1/auth/logout`, {
     method: 'POST',
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+}
+
+export async function deleteAccount(): Promise<void> {
+  const resp = await fetch(`${API_BASE}/api/v1/auth/me`, {
+    method: 'DELETE',
     credentials: 'include',
   });
   if (!resp.ok) {

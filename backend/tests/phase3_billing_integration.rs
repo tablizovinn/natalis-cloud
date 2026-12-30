@@ -93,7 +93,8 @@ async fn register_test_user(
     let body = serde_json::json!({
         "email": email,
         "password": "super-secure-password",
-        "display_name": "Billing Tester"
+        "display_name": "Billing Tester",
+        "accept_terms": true
     });
     let resp = app
         .clone()

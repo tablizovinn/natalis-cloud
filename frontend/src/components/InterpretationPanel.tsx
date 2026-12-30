@@ -857,6 +857,13 @@ export function InterpretationPanel({
         </>
       )}
 
+      {variant === 'full' && (
+        <p className="ai-legal-note muted">
+          AI interpretations are for entertainment and self-reflection only — not medical, legal,
+          or financial advice.
+        </p>
+      )}
+
       {variant === 'full' && !splitPaneMode && askController && (
         <ChartAskPanel
           controller={askController}

@@ -6,6 +6,7 @@ use crate::astrology::config::NodeMode;
 use crate::astrology::transits::{TransitChartRequest, TransitOrbTable, compute_transit_chart};
 use crate::astrology::{NatalChartOptions, NatalChartRequest};
 use crate::ephemeris::{EphemerisEngine, NatalHouseSystem, PolarHouseFallback, ZodiacMode};
+use crate::saas::auth::AuthService;
 use crate::saas::store::SaasError;
 use crate::time::LocalBirthInput;
 use jiff::civil::{Date, Time};
@@ -269,6 +270,7 @@ pub fn render_weekly_digest_email(
     chart_label: &str,
     app_url: &str,
     hits: Vec<WeeklyPeakTransitHit>,
+    unsubscribe_url: Option<&str>,
 ) -> RenderedDigest {
     let greeting_name = if display_name.trim().is_empty() {
         "Stargazer"
@@ -278,6 +280,17 @@ pub fn render_weekly_digest_email(
     let safe_name = escape_html(greeting_name);
     let safe_chart = escape_html(chart_label);
     let safe_url = escape_html(app_url);
+
+    let (unsub_html, unsub_text) = match unsubscribe_url {
+        Some(url) => (
+            format!(
+                " · <a href=\"{}\" style=\"color:#94a3b8;text-decoration:underline;\">Unsubscribe / Pause Alerts</a>",
+                escape_html(url)
+            ),
+            format!("\nUnsubscribe / pause weekly alerts: {url}\n"),
+        ),
+        None => (String::new(), String::new()),
+    };
 
     let subject = if hits.is_empty() {
         format!("Natalis Weekly Transits — Calm Sky for {chart_label}")
@@ -335,6 +348,7 @@ pub fn render_weekly_digest_email(
              <tbody>{html_rows}</tbody>\
            </table>\
            <p style=\"margin:20px 0 0;\"><a href=\"{safe_url}\" style=\"display:inline-block;padding:10px 16px;border-radius:8px;background:#f5cb5c;color:#090e1c;text-decoration:none;font-weight:700;font-size:13px;\">Open Full Transit Bi-Wheel &rarr;</a></p>\
+           <p style=\"margin:18px 0 0;font-size:11px;color:#64748b;border-top:1px solid #1e293b;padding-top:12px;\">Natalis readings and transit alerts are for entertainment and self-reflection only — not medical, legal, or financial advice.{unsub_html}</p>\
          </div></body></html>"
     );
 
@@ -343,7 +357,8 @@ pub fn render_weekly_digest_email(
          Hi {greeting_name},\n\n\
          Upcoming exact (<= 1.0°) transits over the next 7 days:\n\n\
          {text_rows}\n\n\
-         Open your chart: {app_url}\n"
+         Open your chart: {app_url}\n\
+         Note: For entertainment and self-reflection only.{unsub_text}"
     );
 
     RenderedDigest {
@@ -360,6 +375,7 @@ pub async fn send_resend_email(
     config: &AlertsConfig,
     to_email: &str,
     digest: &RenderedDigest,
+    unsubscribe_url: Option<&str>,
 ) -> Result<(), AlertError> {
     let Some(api_key) = config
         .resend_api_key
@@ -370,16 +386,24 @@ pub async fn send_resend_email(
         return Err(AlertError::NotConfigured);
     };
 
+    let mut body = serde_json::json!({
+        "from": config.email_from,
+        "to": [to_email],
+        "subject": digest.subject,
+        "html": digest.html,
+        "text": digest.text,
+    });
+    if let Some(url) = unsubscribe_url {
+        body["headers"] = serde_json::json!({
+            "List-Unsubscribe": format!("<{url}>"),
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        });
+    }
+
     let resp = client
         .post(&config.resend_api_url)
         .bearer_auth(api_key)
-        .json(&serde_json::json!({
-            "from": config.email_from,
-            "to": [to_email],
-            "subject": digest.subject,
-            "html": digest.html,
-            "text": digest.text,
-        }))
+        .json(&body)
         .send()
         .await
         .map_err(|e| AlertError::Delivery(e.to_string()))?;
@@ -468,6 +492,27 @@ pub async fn upsert_alert_pref(
     })
 }
 
+/// Pause weekly transit email alerts for `user_id` (used by 1-click unsubscribe links).
+pub async fn disable_alert_pref(pool: &PgPool, user_id: Uuid) -> Result<(), SaasError> {
+    sqlx::query(
+        "UPDATE transit_alert_prefs SET enabled = FALSE, updated_at = NOW() WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Build the full signed 1-click unsubscribe URL for a user's transit digest email.
+#[must_use]
+pub fn build_unsubscribe_url(app_url: &str, auth: &AuthService, user_id: Uuid) -> Option<String> {
+    let token = auth.issue_unsubscribe_token(user_id).ok()?;
+    let base = app_url.trim().trim_end_matches('/');
+    Some(format!(
+        "{base}/api/v1/alerts/transits/unsubscribe?token={token}"
+    ))
+}
+
 /// Mark `last_sent_at = NOW()` after a successful email delivery.
 pub async fn mark_alert_sent(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -513,6 +558,7 @@ pub async fn run_due_weekly_digest_batch(
     ephemeris: &EphemerisEngine,
     http: &reqwest::Client,
     config: &AlertsConfig,
+    auth: &AuthService,
 ) -> usize {
     if !config.is_email_configured() {
         return 0;
@@ -545,13 +591,15 @@ pub async fn run_due_weekly_digest_batch(
                 continue;
             }
         };
+        let unsub_url = build_unsubscribe_url(&config.app_url, auth, target.user_id);
         let digest = render_weekly_digest_email(
             &target.display_name,
             &target.chart_label,
             &config.app_url,
             hits,
+            unsub_url.as_deref(),
         );
-        match send_resend_email(http, config, &target.email, &digest).await {
+        match send_resend_email(http, config, &target.email, &digest, unsub_url.as_deref()).await {
             Ok(()) => {
                 if let Err(err) = mark_alert_sent(pool, target.user_id).await {
                     warn!(user_id = %target.user_id, "failed to update last_sent_at: {err}");

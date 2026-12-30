@@ -107,6 +107,14 @@ function mockPlansFetch(
         }),
       );
     }
+    if (url.includes('/api/v1/auth/me') && init?.method === 'DELETE') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, deleted: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
     if (url.includes('/api/v1/alerts/transits')) {
       return Promise.resolve(
         new Response(
@@ -162,6 +170,13 @@ describe('AuthModal', () => {
     await user.type(screen.getByLabelText(/Display Name/i), 'Stargazer');
     await user.type(screen.getByLabelText(/Email Address/i), 'stargazer@example.com');
     await user.type(screen.getByLabelText(/Password/i), 'supersecret1');
+    await user.click(screen.getByRole('button', { name: 'Create Free Account' }));
+    expect(
+      await screen.findByText(/Please accept the Terms of Service/i),
+    ).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/auth/register', expect.anything());
+
+    await user.click(screen.getByRole('checkbox', { name: /at least 18 years old/i }));
     await user.click(screen.getByRole('button', { name: 'Create Free Account' }));
 
     await waitFor(() => {
@@ -288,6 +303,7 @@ describe('AuthModal', () => {
 
     await user.type(screen.getByLabelText(/Email Address/i), 'bot@example.com');
     await user.type(screen.getByLabelText(/Password/i), 'supersecret1');
+    await user.click(screen.getByRole('checkbox', { name: /at least 18 years old/i }));
     await user.click(screen.getByRole('button', { name: 'Create Free Account' }));
 
     expect(
@@ -296,6 +312,41 @@ describe('AuthModal', () => {
     expect(fetchMock).not.toHaveBeenCalledWith(
       '/api/v1/auth/register',
       expect.anything(),
+    );
+  });
+
+  it('supports two-step permanent account deletion via DELETE /api/v1/auth/me', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockPlansFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const onSignedOut = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <AuthModal
+        open
+        initialTab="login"
+        account={FREE_ACCOUNT}
+        onClose={onClose}
+        onAuthSuccess={vi.fn()}
+        onSignedOut={onSignedOut}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Delete Account' }));
+    expect(screen.getByRole('button', { name: 'Confirm Permanent Delete' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm Permanent Delete' }));
+
+    await waitFor(() => {
+      expect(onSignedOut).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/auth/me',
+      expect.objectContaining({
+        method: 'DELETE',
+        credentials: 'include',
+      }),
     );
   });
 });

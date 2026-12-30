@@ -123,7 +123,8 @@ async fn register_user(
     let body = serde_json::json!({
         "email": email,
         "password": password,
-        "display_name": "Test User"
+        "display_name": "Test User",
+        "accept_terms": true
     });
     let resp = app
         .clone()
@@ -210,7 +211,7 @@ async fn auth_lifecycle_and_anonymous_boundaries() -> Result<(), Box<dyn std::er
                 .uri("/api/v1/auth/register")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    serde_json::json!({"email": email, "password": "super-secure-pw"}).to_string(),
+                    serde_json::json!({"email": email, "password": "super-secure-pw", "accept_terms": true}).to_string(),
                 ))?,
         )
         .await?;
