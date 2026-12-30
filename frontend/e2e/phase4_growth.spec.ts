@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { createHmac } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+
+const E2E_WEBHOOK_SECRET =
+  process.env.E2E_WEBHOOK_SECRET ?? 'e2e-ls-webhook-secret-0123456789';
+
+test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
+  test('loads all 4 SEO calculator landing routes with tailored titles and pre-configured modes', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    expect((await page.goto('/free-birth-chart'))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Free Natal Birth Chart Calculator/i);
+    await expect(page.locator('.seo-intro-banner')).toContainText('Free Natal Birth Chart Calculator');
+
+    expect((await page.goto('/synastry-calculator'))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Free Synastry Compatibility Calculator/i);
+    await expect(page.locator('.seo-intro-banner')).toContainText('Free Synastry Compatibility Calculator');
+    await expect(
+      page.getByRole('tablist', { name: 'Chart engine' }).getByRole('tab', { name: 'Synastry' }),
+    ).toHaveAttribute('aria-selected', 'true');
+
+    expect((await page.goto('/sidereal-chart'))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Sidereal \(Lahiri\)/i);
+    await expect(page.getByLabel('Zodiac', { exact: true })).toHaveValue('sidereal_lahiri');
+
+    expect((await page.goto('/solar-return-calculator'))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Solar Return Chart Calculator/i);
+    await expect(
+      page.getByRole('tablist', { name: 'Chart engine' }).getByRole('tab', { name: 'Solar Return' }),
+    ).toHaveAttribute('aria-selected', 'true');
+
+    // AGPL-3.0 source link present in footer
+    await expect(
+      page.locator('.site-footer').getByRole('link', { name: /Backend Source \(AGPL-3\.0\)/i }),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('downloads 1080x1920 vertical Share Card PNG with valid PNG header', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Benchmarks/i }).click();
+    await page.getByRole('menuitem', { name: /J2000 London/i }).click();
+    await page.getByRole('button', { name: 'Calculate Natal Chart' }).click();
+    await expect(page.locator('#natalis-chart-wheel')).toBeVisible();
+
+    const [storyDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Share Card' }).click(),
+    ]);
+    expect(storyDownload.suggestedFilename()).toMatch(/^natalis-story-2000-01-01.*\.png$/);
+    const pngPath = await storyDownload.path();
+    expect(pngPath).toBeTruthy();
+    const buf = await readFile(pngPath!);
+    expect(buf[0]).toBe(0x89);
+    expect(buf[1]).toBe(0x50);
+    expect(buf[2]).toBe(0x4e);
+    expect(buf[3]).toBe(0x47);
+  });
+
+  test('Pro user enables and previews Weekly Peak Transit Alerts inside Account modal', async ({
+    page,
+  }) => {
+    const uniqueEmail = `e2e-alerts-${Date.now()}-${Math.floor(Math.random() * 100000)}@example.com`;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+
+    // Register user
+    await page.locator('.account-pill').click();
+    await page.getByRole('tab', { name: 'Create Free Account' }).click();
+    await page.getByLabel(/Email Address/i).fill(uniqueEmail);
+    await page.getByLabel(/Password/i).fill('TestPassword123!');
+    await page.getByRole('button', { name: 'Create Free Account' }).click();
+    await expect(page.locator('.account-pill')).toContainText('FREE');
+
+    // Save 1 chart so alerts can scan it
+    await page.getByRole('button', { name: '+ Save' }).click();
+    await page.getByLabel('Saved chart name').fill('Alert Test Chart');
+    await page.locator('.vault-save-row').getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('.vault-chip-load', { hasText: 'Alert Test Chart' })).toBeVisible();
+
+    // Upgrade to Pro via signed webhook
+    const baseUrl = new URL(page.url()).origin;
+    const webhookBody = JSON.stringify({
+      meta: { event_name: 'subscription_created', custom_data: { plan: 'pro_monthly' } },
+      data: {
+        id: `e2e-alert-sub-${Date.now()}`,
+        attributes: {
+          customer_id: 9002,
+          variant_id: 101,
+          user_email: uniqueEmail,
+          status: 'active',
+          renews_at: '2027-01-31T00:00:00Z',
+          updated_at: new Date().toISOString(),
+        },
+      },
+    });
+    const sig = createHmac('sha256', E2E_WEBHOOK_SECRET).update(webhookBody).digest('hex');
+    const resp = await fetch(`${baseUrl}/api/v1/billing/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Signature': sig },
+      body: webhookBody,
+    });
+    expect(resp.ok).toBe(true);
+
+    // Reload to pick up Pro tier, open Account modal, enable alerts & preview digest
+    await page.reload();
+    await expect(page.locator('.account-pill')).toContainText('PRO');
+    await page.locator('.account-pill').click();
+    await expect(page.getByText(/Weekly Peak Transit Alerts/i)).toBeVisible();
+    await expect(page.locator('#alert-chart-select')).toBeVisible();
+    await page.getByLabel(/Email me exact/i).click();
+    await expect(page.locator('.alerts-status')).toContainText('enabled');
+    await expect(page.getByLabel(/Email me exact/i)).toBeChecked();
+
+    await page.getByRole('button', { name: 'Send Test Digest' }).click();
+    await expect(page.locator('.alerts-status')).toContainText(/Preview ready/i);
+  });
+});

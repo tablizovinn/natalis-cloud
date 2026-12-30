@@ -1,0 +1,21 @@
+# Rust / Cargo
+/backend/target/
+**/*.rs.bk
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/test-results/
+/frontend/playwright-report/
+
+# Ephemeris data files
+/ephe/*.se1
+
+# Local environment secrets
+.env
+.env.local
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+*.log

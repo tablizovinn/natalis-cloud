@@ -1,0 +1,204 @@
+{
+  "_comment": "Hand-curated benchmark inputs. expected_offset_seconds / expected_utc were derived by hand from the IANA tzdb 2026f source files (tools/tzdata), NOT from jiff, so the time module is tested against an independent source. The 'tzdb_evidence' field quotes the governing Zone/Rule lines. Planet/house reference values are generated from these UTC instants by scripts/generate-fixtures.ps1 using the official Astrodienst C swetest (SE 2.10.04).",
+  "tzdb_version": "2026f",
+  "charts": [
+    {
+      "id": "C01-london-j2000",
+      "description": "J2000.0 epoch in London (GMT, no DST in January)",
+      "tags": ["baseline", "northern"],
+      "local_date": "2000-01-01", "local_time": "12:00:00", "tz": "Europe/London", "disambiguation": null,
+      "latitude": 51.5074, "longitude": -0.1278,
+      "expected_offset_seconds": 0, "expected_dst": false, "expected_utc": "2000-01-01T12:00:00Z",
+      "tzdb_evidence": "europe: Zone Europe/London 0:00 EU GMT/BST (since 1996); EU rule DST only Mar-Oct"
+    },
+    {
+      "id": "C02-paris-pmt-1905",
+      "description": "Paris Mean Time (pre-standard local mean time, +0:09:21)",
+      "tags": ["lmt", "pre-1911", "northern"],
+      "local_date": "1905-03-21", "local_time": "08:00:00", "tz": "Europe/Paris", "disambiguation": null,
+      "latitude": 48.8566, "longitude": 2.3522,
+      "expected_offset_seconds": 561, "expected_dst": false, "expected_utc": "1905-03-21T07:50:39Z",
+      "tzdb_evidence": "europe: Zone Europe/Paris 0:09:21 - PMT 1911 Mar 11"
+    },
+    {
+      "id": "C03-kolkata-mmt-1900",
+      "description": "Madras Mean Time in Kolkata on 1900-01-01 (+5:21:10), UTC date rolls back",
+      "tags": ["lmt", "1900", "fractional-offset", "northern"],
+      "local_date": "1900-01-01", "local_time": "06:00:00", "tz": "Asia/Kolkata", "disambiguation": null,
+      "latitude": 22.5726, "longitude": 88.3639,
+      "expected_offset_seconds": 19270, "expected_dst": false, "expected_utc": "1900-01-01T00:38:50Z",
+      "tzdb_evidence": "asia: Zone Asia/Kolkata 5:21:10 - MMT 1906 Jan 1"
+    },
+    {
+      "id": "C04-newyork-1918-first-us-dst",
+      "description": "First year of US daylight saving time (EDT, -4)",
+      "tags": ["historical-dst", "northern"],
+      "local_date": "1918-07-04", "local_time": "09:30:00", "tz": "America/New_York", "disambiguation": null,
+      "latitude": 40.7128, "longitude": -74.0060,
+      "expected_offset_seconds": -14400, "expected_dst": true, "expected_utc": "1918-07-04T13:30:00Z",
+      "tzdb_evidence": "northamerica: Zone America/New_York -5:00 US E%sT 1920; Rule US 1918 1919 Mar lastSun 2:00 1:00 D / Oct lastSun 2:00 0 S"
+    },
+    {
+      "id": "C05-london-1941-double-summer-time",
+      "description": "British Double Summer Time (wartime, +2)",
+      "tags": ["wartime-dst", "double-dst", "northern"],
+      "local_date": "1941-06-15", "local_time": "15:00:00", "tz": "Europe/London", "disambiguation": null,
+      "latitude": 51.5074, "longitude": -0.1278,
+      "expected_offset_seconds": 7200, "expected_dst": true, "expected_utc": "1941-06-15T13:00:00Z",
+      "tzdb_evidence": "europe: Rule GB-Eire 1941 only May Sun>=2 1:00s 2:00 BDST; Rule GB-Eire 1941 1943 Aug Sun>=9 1:00s 1:00 BST"
+    },
+    {
+      "id": "C06-kolkata-1943-war-time",
+      "description": "Indian war time (+6:30), UTC falls on the previous day",
+      "tags": ["wartime-dst", "fractional-offset", "northern"],
+      "local_date": "1943-03-10", "local_time": "06:15:00", "tz": "Asia/Kolkata", "disambiguation": null,
+      "latitude": 22.5726, "longitude": 88.3639,
+      "expected_offset_seconds": 23400, "expected_dst": true, "expected_utc": "1943-03-09T23:45:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Kolkata 5:30 - IST 1942 Sep; 5:30 1:00 %z 1945 Oct 15"
+    },
+    {
+      "id": "C07-honolulu-1943-war-time",
+      "description": "Hawaii war time (-9:30, half-hour negative offset)",
+      "tags": ["wartime-dst", "fractional-offset", "northern"],
+      "local_date": "1943-08-20", "local_time": "10:00:00", "tz": "Pacific/Honolulu", "disambiguation": null,
+      "latitude": 21.3069, "longitude": -157.8583,
+      "expected_offset_seconds": -34200, "expected_dst": true, "expected_utc": "1943-08-20T19:30:00Z",
+      "tzdb_evidence": "northamerica: Zone Pacific/Honolulu -10:30 US H%sT 1947 Jun 8 2:00; Rule US 1942 only Feb 9 2:00 1:00 W; Rule US 1945 only Aug 14 23:00u 1:00 P"
+    },
+    {
+      "id": "C08-berlin-1945-midsummer-time",
+      "description": "Soviet-zone Berlin midsummer time (CEMT, +3)",
+      "tags": ["wartime-dst", "double-dst", "northern"],
+      "local_date": "1945-06-15", "local_time": "12:00:00", "tz": "Europe/Berlin", "disambiguation": null,
+      "latitude": 52.5200, "longitude": 13.4050,
+      "expected_offset_seconds": 10800, "expected_dst": true, "expected_utc": "1945-06-15T09:00:00Z",
+      "tzdb_evidence": "europe: Zone Europe/Berlin 1:00 SovietZone CE%sT 1946; Rule SovietZone 1945 only May 24 2:00 2:00 M; Sep 24 3:00 1:00 S"
+    },
+    {
+      "id": "C09-tokyo-1950-jdt",
+      "description": "Japanese post-war daylight saving time (JDT, +10)",
+      "tags": ["historical-dst", "northern"],
+      "local_date": "1950-07-01", "local_time": "14:00:00", "tz": "Asia/Tokyo", "disambiguation": null,
+      "latitude": 35.6762, "longitude": 139.6503,
+      "expected_offset_seconds": 36000, "expected_dst": true, "expected_utc": "1950-07-01T04:00:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Tokyo 9:00 Japan J%sT; Rule Japan 1950 1951 May Sat>=1 24:00 1:00 D; Rule Japan 1948 1951 Sep Sat>=8 25:00 0 S"
+    },
+    {
+      "id": "C10-singapore-1970",
+      "description": "Singapore +7:30 (pre-1982), near the equator",
+      "tags": ["fractional-offset", "equatorial"],
+      "local_date": "1970-08-09", "local_time": "09:00:00", "tz": "Asia/Singapore", "disambiguation": null,
+      "latitude": 1.3521, "longitude": 103.8198,
+      "expected_offset_seconds": 27000, "expected_dst": false, "expected_utc": "1970-08-09T01:30:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Singapore 7:30 - %z 1981 Dec 31 16:00u"
+    },
+    {
+      "id": "C11-tromso-1975-arctic",
+      "description": "Tromso, Norway, inside the Arctic Circle in polar night (Placidus/Koch undefined)",
+      "tags": ["arctic", "high-latitude", "northern"],
+      "local_date": "1975-12-10", "local_time": "08:00:00", "tz": "Europe/Oslo", "disambiguation": null,
+      "latitude": 69.6492, "longitude": 18.9553,
+      "expected_offset_seconds": 3600, "expected_dst": false, "expected_utc": "1975-12-10T07:00:00Z",
+      "tzdb_evidence": "backward: Link Europe/Berlin Europe/Oslo; europe: Zone Europe/Berlin 1:00 Germany CE%sT 1980 (Germany rules end 1949)"
+    },
+    {
+      "id": "C12-kathmandu-1980",
+      "description": "Nepal at +5:30 before the 1986 switch to +5:45",
+      "tags": ["fractional-offset", "northern"],
+      "local_date": "1980-01-01", "local_time": "10:00:00", "tz": "Asia/Kathmandu", "disambiguation": null,
+      "latitude": 27.7172, "longitude": 85.3240,
+      "expected_offset_seconds": 19800, "expected_dst": false, "expected_utc": "1980-01-01T04:30:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Kathmandu 5:30 - %z 1986"
+    },
+    {
+      "id": "C13-mumbai-1985",
+      "description": "Mumbai, India Standard Time (+5:30), late evening",
+      "tags": ["fractional-offset", "northern"],
+      "local_date": "1985-08-15", "local_time": "23:45:00", "tz": "Asia/Kolkata", "disambiguation": null,
+      "latitude": 19.0760, "longitude": 72.8777,
+      "expected_offset_seconds": 19800, "expected_dst": false, "expected_utc": "1985-08-15T18:15:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Kolkata 5:30 - IST (since 1945 Oct 15)"
+    },
+    {
+      "id": "C14-kathmandu-1990",
+      "description": "Nepal +5:45 (quarter-hour offset), UTC on previous day",
+      "tags": ["fractional-offset", "northern"],
+      "local_date": "1990-05-20", "local_time": "04:20:00", "tz": "Asia/Kathmandu", "disambiguation": null,
+      "latitude": 27.7172, "longitude": 85.3240,
+      "expected_offset_seconds": 20700, "expected_dst": false, "expected_utc": "1990-05-19T22:35:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Kathmandu 5:45 - %z (since 1986)"
+    },
+    {
+      "id": "C15-sydney-1995-aedt",
+      "description": "Sydney southern-hemisphere summer time (AEDT, +11)",
+      "tags": ["southern", "southern-dst"],
+      "local_date": "1995-12-25", "local_time": "18:00:00", "tz": "Australia/Sydney", "disambiguation": null,
+      "latitude": -33.8688, "longitude": 151.2093,
+      "expected_offset_seconds": 39600, "expected_dst": true, "expected_utc": "1995-12-25T07:00:00Z",
+      "tzdb_evidence": "australasia: Zone Australia/Sydney 10:00 AN AE%sT; Rule AN 1987 1999 Oct lastSun 2:00s 1:00 D; Rule AN 1996 2005 Mar lastSun 2:00s 0 S"
+    },
+    {
+      "id": "C16-saopaulo-1999-dst",
+      "description": "Sao Paulo southern-hemisphere summer time (-2)",
+      "tags": ["southern", "southern-dst"],
+      "local_date": "1999-01-10", "local_time": "14:00:00", "tz": "America/Sao_Paulo", "disambiguation": null,
+      "latitude": -23.5505, "longitude": -46.6333,
+      "expected_offset_seconds": -7200, "expected_dst": true, "expected_utc": "1999-01-10T16:00:00Z",
+      "tzdb_evidence": "southamerica: Zone America/Sao_Paulo -3:00 Brazil %z; Rule Brazil 1998 only Oct 11 0:00 1:00; Rule Brazil 1999 only Feb 21 0:00 0"
+    },
+    {
+      "id": "C17-auckland-2005-nzdt",
+      "description": "Auckland midnight in summer time (NZDT, +13); UTC on previous year",
+      "tags": ["southern", "southern-dst", "midnight"],
+      "local_date": "2005-01-01", "local_time": "00:00:00", "tz": "Pacific/Auckland", "disambiguation": null,
+      "latitude": -36.8485, "longitude": 174.7633,
+      "expected_offset_seconds": 46800, "expected_dst": true, "expected_utc": "2004-12-31T11:00:00Z",
+      "tzdb_evidence": "australasia: Zone Pacific/Auckland 12:00 NZ NZ%sT; Rule NZ 1990 2006 Oct Sun>=1 2:00s 1:00 D; Rule NZ 1990 2007 Mar Sun>=15 2:00s 0 S"
+    },
+    {
+      "id": "C18-utqiagvik-2010-arctic",
+      "description": "Utqiagvik (Barrow), Alaska at 71.3N during midnight sun (AKDT, -8)",
+      "tags": ["arctic", "high-latitude", "northern"],
+      "local_date": "2010-07-01", "local_time": "12:00:00", "tz": "America/Anchorage", "disambiguation": null,
+      "latitude": 71.2906, "longitude": -156.7887,
+      "expected_offset_seconds": -28800, "expected_dst": true, "expected_utc": "2010-07-01T20:00:00Z",
+      "tzdb_evidence": "northamerica: Zone America/Anchorage -9:00 US AK%sT; Rule US 2007 max Mar Sun>=8 / Nov Sun>=1"
+    },
+    {
+      "id": "C19-newyork-2021-fold-earlier",
+      "description": "Ambiguous fall-back hour, user chose the EARLIER instant (EDT, -4)",
+      "tags": ["dst-fold", "ambiguous", "northern"],
+      "local_date": "2021-11-07", "local_time": "01:30:00", "tz": "America/New_York", "disambiguation": "earlier",
+      "latitude": 40.7128, "longitude": -74.0060,
+      "expected_offset_seconds": -14400, "expected_dst": true, "expected_utc": "2021-11-07T05:30:00Z",
+      "tzdb_evidence": "northamerica: Rule US 2007 max Nov Sun>=1 2:00 0 S (2021-11-07: 01:00-02:00 occurs twice)"
+    },
+    {
+      "id": "C20-newyork-2021-fold-later",
+      "description": "Ambiguous fall-back hour, user chose the LATER instant (EST, -5)",
+      "tags": ["dst-fold", "ambiguous", "northern"],
+      "local_date": "2021-11-07", "local_time": "01:30:00", "tz": "America/New_York", "disambiguation": "later",
+      "latitude": 40.7128, "longitude": -74.0060,
+      "expected_offset_seconds": -18000, "expected_dst": false, "expected_utc": "2021-11-07T06:30:00Z",
+      "tzdb_evidence": "northamerica: Rule US 2007 max Nov Sun>=1 2:00 0 S (2021-11-07: 01:00-02:00 occurs twice)"
+    },
+    {
+      "id": "C21-newdelhi-1962-stellium",
+      "description": "February 1962 Aquarius stellium (7 bodies within ~16 deg) for collision/pattern tests",
+      "tags": ["stellium", "fractional-offset", "northern"],
+      "local_date": "1962-02-05", "local_time": "05:30:00", "tz": "Asia/Kolkata", "disambiguation": null,
+      "latitude": 28.6139, "longitude": 77.2090,
+      "expected_offset_seconds": 19800, "expected_dst": false, "expected_utc": "1962-02-05T00:00:00Z",
+      "tzdb_evidence": "asia: Zone Asia/Kolkata 5:30 - IST (since 1945 Oct 15)"
+    },
+    {
+      "id": "C22-johannesburg-2026",
+      "description": "Recent southern-hemisphere chart (SAST, +2, no DST)",
+      "tags": ["southern", "recent"],
+      "local_date": "2026-03-01", "local_time": "08:00:00", "tz": "Africa/Johannesburg", "disambiguation": null,
+      "latitude": -26.2041, "longitude": 28.0473,
+      "expected_offset_seconds": 7200, "expected_dst": false, "expected_utc": "2026-03-01T06:00:00Z",
+      "tzdb_evidence": "africa: Zone Africa/Johannesburg 2:00 SA SAST (SA rules only 1942-1944)"
+    }
+  ]
+}

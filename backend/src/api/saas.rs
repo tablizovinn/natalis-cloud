@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! HTTP handlers & SSE caching helpers for Phase 2A SaaS endpoints:
+//! - `POST   /api/v1/auth/register`
+//! - `POST   /api/v1/auth/login`
+//! - `POST   /api/v1/auth/logout`
+//! - `GET    /api/v1/auth/me`
+//! - `GET    /api/v1/vault/charts`
+//! - `POST   /api/v1/vault/charts`
+//! - `DELETE /api/v1/vault/charts/{id}`
+
+use crate::api::{ApiError, AppState};
+use crate::interpreter::AiTier;
+use crate::interpreter::prompts::{ReadingStyle, SectionPrompt};
+use crate::saas::auth::{
+    AuthError, AuthService, extract_token_from_headers, hash_password, normalize_email,
+    validate_password, verify_password,
+};
+use crate::saas::billing::{SubscriptionSummary, get_latest_subscription};
+use crate::saas::store::{
+    CachedReading, CachedSection, PublicUser, SaasError, SavedChartRecord, TierLimits,
+    UsageSnapshot, UserRecord, authorize_ai_ask, authorize_ai_reading, compute_reading_cache_key,
+    create_saved_chart, create_user, current_period_ym, delete_saved_chart, find_user_by_email,
+    find_user_by_id, get_cached_reading, get_or_create_usage, list_saved_charts, record_ask_usage,
+    record_reading_usage, save_cached_reading,
+};
+use axum::Json;
+use axum::extract::{Extension, Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::convert::Infallible;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+/// Runtime auth & enforcement settings injected via Axum `Extension`.
+#[derive(Debug, Clone)]
+pub struct AuthRuntime {
+    pub auth_required: bool,
+    pub auth: AuthService,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterRequest {
+    pub email: String,
+    pub password: String,
+    #[serde(default)]
+    pub display_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthResponse {
+    pub user: PublicUser,
+    pub token: String,
+    pub usage: UsageSnapshot,
+    pub limits: TierLimits,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub user: PublicUser,
+    pub usage: UsageSnapshot,
+    pub limits: TierLimits,
+    pub vault_count: i64,
+    pub subscription: Option<SubscriptionSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveChartRequest {
+    pub label: String,
+    pub birth_input: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VaultListResponse {
+    pub charts: Vec<SavedChartRecord>,
+    pub count: usize,
+    pub max_charts: Option<i64>,
+}
+
+/// Resolve an optional authenticated user from `Authorization: Bearer` or session cookie.
+pub async fn resolve_optional_user(
+    state: &AppState,
+    auth_rt: &AuthRuntime,
+    headers: &HeaderMap,
+) -> Result<Option<UserRecord>, ApiError> {
+    let Some(token) = extract_token_from_headers(headers) else {
+        return Ok(None);
+    };
+    let claims = auth_rt.auth.verify_token(&token).map_err(|_| {
+        ApiError::unauthorized("invalid_session", "Session token is invalid or expired.")
+    })?;
+    let user = find_user_by_id(&state.pool, claims.sub)
+        .await
+        .map_err(map_saas_error)?;
+    Ok(user)
+}
+
+/// Require a valid authenticated user session (`401` if missing or invalid).
+pub async fn require_user(
+    state: &AppState,
+    auth_rt: &AuthRuntime,
+    headers: &HeaderMap,
+) -> Result<UserRecord, ApiError> {
+    match resolve_optional_user(state, auth_rt, headers).await? {
+        Some(u) => Ok(u),
+        None => Err(ApiError::unauthorized(
+            "auth_required",
+            "Sign in or create a free account to use AI readings and cloud saving.",
+        )),
+    }
+}
+
+pub async fn register_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    Json(payload): Json<RegisterRequest>,
+) -> Result<Response, ApiError> {
+    let email = normalize_email(&payload.email).map_err(map_auth_error)?;
+    validate_password(&payload.password).map_err(map_auth_error)?;
+
+    let password_hash = hash_password(&payload.password).map_err(map_auth_error)?;
+    let user = create_user(&state.pool, &email, &password_hash, &payload.display_name)
+        .await
+        .map_err(map_saas_error)?;
+
+    let token = auth_rt
+        .auth
+        .issue_token(user.id, &user.email)
+        .map_err(map_auth_error)?;
+    let period = current_period_ym();
+    let usage = get_or_create_usage(&state.pool, user.id, &period)
+        .await
+        .map_err(map_saas_error)?;
+    let limits = TierLimits::for_tier(&user.tier);
+
+    let mut resp = (
+        StatusCode::CREATED,
+        Json(AuthResponse {
+            user: user.to_public(),
+            token: token.clone(),
+            usage,
+            limits,
+        }),
+    )
+        .into_response();
+
+    if let Ok(cookie) = HeaderValue::from_str(&auth_rt.auth.build_session_cookie(&token)) {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
+}
+
+pub async fn login_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    Json(payload): Json<LoginRequest>,
+) -> Result<Response, ApiError> {
+    let email = normalize_email(&payload.email).map_err(map_auth_error)?;
+    let Some(user) = find_user_by_email(&state.pool, &email)
+        .await
+        .map_err(map_saas_error)?
+    else {
+        return Err(ApiError::unauthorized(
+            "invalid_credentials",
+            "Invalid email or password.",
+        ));
+    };
+
+    let Some(ref hash) = user.password_hash else {
+        return Err(ApiError::unauthorized(
+            "invalid_credentials",
+            "This account uses passwordless sign-in.",
+        ));
+    };
+
+    if !verify_password(&payload.password, hash) {
+        return Err(ApiError::unauthorized(
+            "invalid_credentials",
+            "Invalid email or password.",
+        ));
+    }
+
+    let token = auth_rt
+        .auth
+        .issue_token(user.id, &user.email)
+        .map_err(map_auth_error)?;
+    let period = current_period_ym();
+    let usage = get_or_create_usage(&state.pool, user.id, &period)
+        .await
+        .map_err(map_saas_error)?;
+    let limits = TierLimits::for_tier(&user.tier);
+
+    let mut resp = (
+        StatusCode::OK,
+        Json(AuthResponse {
+            user: user.to_public(),
+            token: token.clone(),
+            usage,
+            limits,
+        }),
+    )
+        .into_response();
+
+    if let Ok(cookie) = HeaderValue::from_str(&auth_rt.auth.build_session_cookie(&token)) {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
+}
+
+pub async fn logout_handler(Extension(auth_rt): Extension<AuthRuntime>) -> Response {
+    let mut resp = (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&auth_rt.auth.build_clear_cookie()) {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    resp
+}
+
+pub async fn me_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+) -> Result<Json<MeResponse>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    let period = current_period_ym();
+    let usage = get_or_create_usage(&state.pool, user.id, &period)
+        .await
+        .map_err(map_saas_error)?;
+    let vault_count = crate::saas::store::count_saved_charts(&state.pool, user.id)
+        .await
+        .map_err(map_saas_error)?;
+    let subscription = get_latest_subscription(&state.pool, user.id)
+        .await
+        .map_err(map_saas_error)?;
+    let limits = TierLimits::for_tier(&user.tier);
+
+    Ok(Json(MeResponse {
+        user: user.to_public(),
+        usage,
+        limits,
+        vault_count,
+        subscription,
+    }))
+}
+
+pub async fn list_vault_charts_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+) -> Result<Json<VaultListResponse>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    let charts = list_saved_charts(&state.pool, user.id)
+        .await
+        .map_err(map_saas_error)?;
+    let count = charts.len();
+    let max_charts = TierLimits::for_tier(&user.tier).max_vault_charts;
+    Ok(Json(VaultListResponse {
+        charts,
+        count,
+        max_charts,
+    }))
+}
+
+pub async fn create_vault_chart_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+    Json(payload): Json<SaveChartRequest>,
+) -> Result<(StatusCode, Json<SavedChartRecord>), ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    let label = payload.label.trim();
+    if label.is_empty() || label.chars().count() > 120 {
+        return Err(ApiError::unprocessable(
+            "invalid_label",
+            "Chart label must be between 1 and 120 characters.",
+            None,
+        ));
+    }
+    if !payload.birth_input.is_object() {
+        return Err(ApiError::unprocessable(
+            "invalid_birth_input",
+            "birth_input must be a JSON object.",
+            None,
+        ));
+    }
+
+    let record = create_saved_chart(&state.pool, &user, label, &payload.birth_input)
+        .await
+        .map_err(map_saas_error)?;
+    Ok((StatusCode::CREATED, Json(record)))
+}
+
+pub async fn delete_vault_chart_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    delete_saved_chart(&state.pool, user.id, id)
+        .await
+        .map_err(map_saas_error)?;
+    Ok(Json(serde_json::json!({ "ok": true, "deleted": id })))
+}
+
+/// Authorize, check PostgreSQL `reading_cache`, route to the correct `AiTier` model,
+/// record usage ONLY on cache miss after upstream opens cleanly, and cache completed sections.
+#[allow(clippy::too_many_arguments)]
+pub async fn serve_reading_with_saas(
+    state: &AppState,
+    auth_rt: &AuthRuntime,
+    headers: &HeaderMap,
+    engine: &'static str,
+    style: ReadingStyle,
+    section_index: Option<u8>,
+    cache_payload: &Value,
+    prompts: Vec<SectionPrompt>,
+) -> Result<Response, ApiError> {
+    let maybe_user = if auth_rt.auth_required {
+        Some(require_user(state, auth_rt, headers).await?)
+    } else {
+        resolve_optional_user(state, auth_rt, headers).await?
+    };
+
+    let Some(user) = maybe_user else {
+        // Legacy unauthenticated local/test mode (`auth_required == false`).
+        let stream = state
+            .interpreter
+            .start_prompts_stream_for_tier(prompts, AiTier::Pro, None)
+            .await
+            .map_err(crate::api::map_interpreter_error)?;
+        return Ok(sse_response(stream));
+    };
+
+    let period = current_period_ym();
+    let is_free_digest_preview =
+        engine == "natal" && style == ReadingStyle::Digest && section_index == Some(1);
+
+    // Determine entitlement tier for cache lookup BEFORE touching quotas.
+    let cache_lookup_tier = if user.is_pro() {
+        Some(AiTier::Pro)
+    } else if is_free_digest_preview {
+        Some(AiTier::Free)
+    } else if user.report_credits > 0 {
+        Some(AiTier::Pro)
+    } else {
+        return Err(map_saas_error(SaasError::ProRequired(format!(
+            "Full Deep Dive and {engine} AI readings require Natalis Pro or a Chart Pass credit."
+        ))));
+    };
+
+    if let Some(lookup_tier) = cache_lookup_tier {
+        let model = state.interpreter.model_for_tier(lookup_tier);
+        let cache_key = compute_reading_cache_key(engine, model, cache_payload);
+        if let Ok(Some(cached)) = get_cached_reading(&state.pool, &cache_key).await {
+            info!(
+                engine,
+                model, "serving reading from PostgreSQL reading_cache ($0 LLM cost)"
+            );
+            return Ok(sse_response(replay_cached_reading_sse(cached)));
+        }
+    }
+
+    // Cache miss: enforce quota / credit check without mutating yet.
+    let decision = authorize_ai_reading(&state.pool, &user, &period, engine, style, section_index)
+        .await
+        .map_err(map_saas_error)?;
+    let chosen_model = state
+        .interpreter
+        .model_for_tier(decision.tier_to_route)
+        .to_string();
+    let cache_key = compute_reading_cache_key(engine, &chosen_model, cache_payload);
+
+    let (cache_tx, cache_rx) = tokio::sync::oneshot::channel();
+    let stream = state
+        .interpreter
+        .start_prompts_stream_for_tier(prompts, decision.tier_to_route, Some(cache_tx))
+        .await
+        .map_err(crate::api::map_interpreter_error)?;
+
+    // Upstream opened cleanly: now record usage / decrement credit.
+    if let Err(err) = record_reading_usage(&state.pool, user.id, &period, decision).await {
+        warn!("failed to record reading usage: {err}");
+    }
+
+    let pool_clone = state.pool.clone();
+    let model_clone = chosen_model;
+    tokio::spawn(async move {
+        if let Ok(sections) = cache_rx.await
+            && !sections.is_empty()
+        {
+            let cached_sections: Vec<CachedSection> = sections
+                .into_iter()
+                .map(|s| CachedSection {
+                    index: s.index,
+                    id: s.id,
+                    title: s.title,
+                    text: s.text,
+                })
+                .collect();
+            if let Err(err) = save_cached_reading(
+                &pool_clone,
+                &cache_key,
+                engine,
+                &model_clone,
+                &cached_sections,
+            )
+            .await
+            {
+                warn!("failed to save reading_cache entry: {err}");
+            }
+        }
+    });
+
+    Ok(sse_response(stream))
+}
+
+/// Authorize and route `POST /api/ai/ask` with Free/Pro quota enforcement.
+pub async fn authorize_and_route_ask(
+    state: &AppState,
+    auth_rt: &AuthRuntime,
+    headers: &HeaderMap,
+) -> Result<
+    (
+        AiTier,
+        Option<(Uuid, String, crate::saas::AiAccessDecision)>,
+    ),
+    ApiError,
+> {
+    let maybe_user = if auth_rt.auth_required {
+        Some(require_user(state, auth_rt, headers).await?)
+    } else {
+        resolve_optional_user(state, auth_rt, headers).await?
+    };
+
+    let Some(user) = maybe_user else {
+        return Ok((AiTier::Pro, None));
+    };
+
+    let period = current_period_ym();
+    let decision = authorize_ai_ask(&state.pool, &user, &period)
+        .await
+        .map_err(map_saas_error)?;
+    Ok((decision.tier_to_route, Some((user.id, period, decision))))
+}
+
+/// Record ask usage after upstream Q&A stream opens cleanly.
+pub async fn commit_ask_usage(
+    state: &AppState,
+    pending: Option<(Uuid, String, crate::saas::AiAccessDecision)>,
+) {
+    if let Some((user_id, period, decision)) = pending
+        && let Err(err) = record_ask_usage(&state.pool, user_id, &period, decision).await
+    {
+        warn!("failed to record ask usage: {err}");
+    }
+}
+
+fn replay_cached_reading_sse(reading: CachedReading) -> ReceiverStream<Result<Event, Infallible>> {
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(32);
+    tokio::spawn(async move {
+        let meta = serde_json::json!({
+            "cached": true,
+            "sections": reading.sections.iter().map(|s| serde_json::json!({
+                "index": s.index,
+                "id": s.id,
+                "title": s.title,
+            })).collect::<Vec<_>>(),
+        });
+        let _ = send_sse(&tx, "meta", &meta).await;
+        let _ = send_sse(
+            &tx,
+            "queue",
+            &serde_json::json!({
+                "status": "started",
+                "position": 0,
+                "ahead": 0,
+                "max_concurrency": 1,
+            }),
+        )
+        .await;
+
+        let mut total_chunks = 0_u64;
+        let mut completed = 0_u8;
+        for sec in reading.sections {
+            let _ = send_sse(
+                &tx,
+                "section_start",
+                &serde_json::json!({
+                    "index": sec.index,
+                    "id": sec.id,
+                    "title": sec.title,
+                }),
+            )
+            .await;
+            let _ = send_sse(
+                &tx,
+                "token",
+                &serde_json::json!({
+                    "section": sec.id,
+                    "text": sec.text,
+                }),
+            )
+            .await;
+            total_chunks += 1;
+            completed += 1;
+            let _ = send_sse(
+                &tx,
+                "section_done",
+                &serde_json::json!({
+                    "index": sec.index,
+                    "id": sec.id,
+                    "chunks_emitted": 1,
+                }),
+            )
+            .await;
+        }
+        let _ = send_sse(
+            &tx,
+            "done",
+            &serde_json::json!({
+                "cached": true,
+                "sections_completed": completed,
+                "total_chunks_emitted": total_chunks,
+            }),
+        )
+        .await;
+    });
+    ReceiverStream::new(rx)
+}
+
+async fn send_sse(
+    tx: &mpsc::Sender<Result<Event, Infallible>>,
+    event_name: &str,
+    payload: &Value,
+) -> Result<(), ()> {
+    let data = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+    tx.send(Ok(Event::default().event(event_name).data(data)))
+        .await
+        .map_err(|_| ())
+}
+
+fn sse_response(stream: ReceiverStream<Result<Event, Infallible>>) -> Response {
+    Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response()
+}
+
+fn map_auth_error(err: AuthError) -> ApiError {
+    match err {
+        AuthError::InvalidEmail => ApiError::unprocessable("invalid_email", err.to_string(), None),
+        AuthError::InvalidPassword => {
+            ApiError::unprocessable("invalid_password", err.to_string(), None)
+        }
+        AuthError::InvalidToken => ApiError::unauthorized("invalid_session", err.to_string()),
+        AuthError::HashFailed | AuthError::SigningFailed => {
+            ApiError::internal("auth_internal_error", err.to_string())
+        }
+    }
+}
+
+fn map_saas_error(err: SaasError) -> ApiError {
+    match err {
+        SaasError::EmailAlreadyExists => ApiError::conflict("email_exists", err.to_string()),
+        SaasError::ProRequired(msg) => ApiError::forbidden("pro_required", msg),
+        SaasError::QuotaExceeded(msg) => ApiError::payment_required("quota_exceeded", msg),
+        SaasError::VaultLimitReached => ApiError::forbidden("vault_limit_reached", err.to_string()),
+        SaasError::ChartNotFound => ApiError::not_found("chart_not_found", err.to_string()),
+        SaasError::Database(e) => {
+            ApiError::internal("database_error", format!("Database error: {e}"))
+        }
+    }
+}

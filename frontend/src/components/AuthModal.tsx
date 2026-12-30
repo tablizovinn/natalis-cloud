@@ -1,0 +1,646 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  NatalisApiError,
+  fetchBillingPlans,
+  fetchTransitAlerts,
+  listVaultCharts,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  sendTestTransitDigest,
+  updateTransitAlerts,
+} from '../api/client';
+import type {
+  BillingPlansResponse,
+  MeResponse,
+  SavedChartRecord,
+  TransitAlertsResponse,
+} from '../types/chart';
+
+interface AuthModalProps {
+  open: boolean;
+  initialTab: 'login' | 'register';
+  account: MeResponse | null;
+  onClose: () => void;
+  onAuthSuccess: () => Promise<void> | void;
+  onSignedOut: () => void;
+  onRefreshAccount?: () => Promise<void> | void;
+}
+
+function UsageMeter({
+  label,
+  used,
+  limit,
+}: {
+  label: string;
+  used: number;
+  limit: number | null;
+}) {
+  const pct = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return (
+    <div className="usage-meter">
+      <div className="usage-meter-head">
+        <span>{label}</span>
+        <span className="mono">
+          {used} {limit !== null ? `/ ${limit}` : '· Unlimited'}
+        </span>
+      </div>
+      {limit !== null && (
+        <div className="usage-meter-track" aria-hidden="true">
+          <div
+            className={pct >= 100 ? 'usage-meter-fill usage-meter-fill-full' : 'usage-meter-fill'}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatDateOnly(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (trimmed.length >= 10) return trimmed.slice(0, 10);
+  return trimmed;
+}
+
+export function AuthModal({
+  open,
+  initialTab,
+  account,
+  onClose,
+  onAuthSuccess,
+  onSignedOut,
+  onRefreshAccount,
+}: AuthModalProps) {
+  const [tab, setTab] = useState<'login' | 'register'>(initialTab);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [billing, setBilling] = useState<BillingPlansResponse | null>(null);
+  const [alerts, setAlerts] = useState<TransitAlertsResponse | null>(null);
+  const [vaultCharts, setVaultCharts] = useState<SavedChartRecord[]>([]);
+  const [alertStatusMsg, setAlertStatusMsg] = useState<string | null>(null);
+  const [alertBusy, setAlertBusy] = useState(false);
+
+  const accountUserId = account?.user.id ?? null;
+  const accountTier = account?.user.tier ?? null;
+
+  useEffect(() => {
+    setTab(initialTab);
+    setErrorMsg(null);
+    setAlertStatusMsg(null);
+  }, [initialTab, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    fetchBillingPlans(controller.signal)
+      .then(setBilling)
+      .catch(() => {
+        if (!controller.signal.aborted) setBilling(null);
+      });
+    if (accountUserId && accountTier === 'pro') {
+      fetchTransitAlerts(controller.signal)
+        .then(setAlerts)
+        .catch(() => {
+          if (!controller.signal.aborted) setAlerts(null);
+        });
+      listVaultCharts(controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setVaultCharts(res.charts);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setVaultCharts([]);
+        });
+    } else {
+      setAlerts(null);
+      setVaultCharts([]);
+    }
+    return () => controller.abort();
+  }, [open, accountUserId, accountTier]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    if (tab === 'register' && password.length < 8) {
+      setErrorMsg('Password must be at least 8 characters.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (tab === 'register') {
+        await registerAccount({
+          email: cleanEmail,
+          password,
+          display_name: displayName.trim() || undefined,
+        });
+      } else {
+        await loginAccount({ email: cleanEmail, password });
+      }
+      setPassword('');
+      await onAuthSuccess();
+      onClose();
+    } catch (err) {
+      if (err instanceof NatalisApiError) {
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Authentication request failed.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await logoutAccount();
+      onSignedOut();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to sign out.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRefreshStatus = async () => {
+    setRefreshing(true);
+    try {
+      await onRefreshAccount?.();
+      const latest = await fetchBillingPlans();
+      setBilling(latest);
+    } catch {
+      // Keep current display intact on transient refresh failure.
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleSaveAlerts = async (enabled: boolean, chartId: string | null) => {
+    setAlertBusy(true);
+    setAlertStatusMsg(null);
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const updated = await updateTransitAlerts({
+        enabled,
+        saved_chart_id: chartId,
+        timezone: tz,
+      });
+      setAlerts(updated);
+      setAlertStatusMsg(enabled ? 'Weekly Peak Transit alerts enabled.' : 'Alerts paused.');
+    } catch (err) {
+      setAlertStatusMsg(err instanceof Error ? err.message : 'Unable to save alert settings.');
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const handleSendTestDigest = async () => {
+    setAlertBusy(true);
+    setAlertStatusMsg(null);
+    try {
+      const res = await sendTestTransitDigest();
+      if (res.sent) {
+        setAlertStatusMsg(`Sent weekly digest (${res.hit_count} peak hit${res.hit_count === 1 ? '' : 's'}) to your email!`);
+      } else {
+        setAlertStatusMsg(
+          `Preview ready: "${res.subject}" (${res.hit_count} peak hit${res.hit_count === 1 ? '' : 's'}). Add RESEND_API_KEY in .env to deliver real email.`,
+        );
+      }
+    } catch (err) {
+      setAlertStatusMsg(err instanceof Error ? err.message : 'Failed to send test digest.');
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const isPro = account?.user.tier === 'pro';
+  const activeSub = billing?.subscription ?? account?.subscription ?? null;
+  const portalUrl = billing?.customer_portal_url ?? (activeSub?.customer_portal_url || null);
+  const periodEndDate = formatDateOnly(activeSub?.current_period_end);
+
+  return (
+    <div className="auth-modal-backdrop no-print" onClick={onClose}>
+      <div
+        className="auth-modal card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={
+          account ? 'Account and usage' : tab === 'login' ? 'Sign in' : 'Create free account'
+        }
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="auth-modal-head">
+          <div className="auth-modal-title">
+            <span className="ai-spark" aria-hidden="true">
+              ✦
+            </span>
+            <h3>{account ? 'Account & Billing' : 'Natalis Account'}</h3>
+          </div>
+          <button type="button" className="btn-chip" aria-label="Close modal" onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        {account ? (
+          <div className="auth-account-body">
+            <div className="auth-profile-card">
+              <div className="auth-profile-copy">
+                <strong>{account.user.display_name || account.user.email}</strong>
+                <span className="muted mono">{account.user.email}</span>
+              </div>
+              <span className={isPro ? 'tier-badge tier-badge-pro' : 'tier-badge tier-badge-free'}>
+                {isPro ? 'PRO' : 'FREE'}
+              </span>
+            </div>
+
+            <div className="auth-usage-section">
+              <div className="auth-section-label">
+                <span>Monthly Usage</span>
+                <span className="mono muted">{account.usage.period_ym}</span>
+              </div>
+              {isPro ? (
+                <>
+                  <UsageMeter
+                    label="Full AI Reports"
+                    used={account.usage.pro_reports_used}
+                    limit={account.limits.monthly_reports}
+                  />
+                  <UsageMeter
+                    label="Chart Q&A Messages"
+                    used={account.usage.ask_messages_used}
+                    limit={account.limits.monthly_asks}
+                  />
+                  <UsageMeter label="Cloud Vault Charts" used={account.vault_count} limit={null} />
+                </>
+              ) : (
+                <>
+                  <UsageMeter
+                    label="Free Digest Previews (Sec 1)"
+                    used={account.usage.free_previews_used}
+                    limit={account.limits.monthly_previews}
+                  />
+                  <UsageMeter
+                    label="Chart Q&A Messages"
+                    used={account.usage.ask_messages_used}
+                    limit={account.limits.monthly_asks}
+                  />
+                  <UsageMeter
+                    label="Cloud Vault Charts"
+                    used={account.vault_count}
+                    limit={account.limits.max_vault_charts}
+                  />
+                </>
+              )}
+
+              {(account.user.report_credits > 0 || account.user.ask_credits > 0) && (
+                <div className="auth-credits-row mono">
+                  <span>Report Credits: {account.user.report_credits}</span>
+                  <span>Q&amp;A Credits: {account.user.ask_credits}</span>
+                </div>
+              )}
+            </div>
+
+            {isPro ? (
+              <>
+                <div className="billing-sub-box">
+                  <div className="billing-sub-head">
+                    <strong>Natalis Pro Active</strong>
+                    {activeSub && (
+                      <span className="mono muted">
+                        {activeSub.status}
+                        {periodEndDate ? ` · until ${periodEndDate}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div className="billing-sub-actions">
+                    {portalUrl && (
+                      <a
+                        href={portalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-gold-outline billing-plan-cta"
+                      >
+                        Manage Billing &amp; Invoices ↗
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      disabled={refreshing}
+                      onClick={() => void handleRefreshStatus()}
+                    >
+                      {refreshing ? 'Refreshing…' : 'Refresh Plan Status'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="alerts-box">
+                  <div className="alerts-head">
+                    <strong>Weekly Peak Transit Alerts (&le; 1.0&deg;)</strong>
+                    <span className="tier-badge tier-badge-pro">PRO</span>
+                  </div>
+                  <label className="checkbox-inline alerts-toggle">
+                    <input
+                      type="checkbox"
+                      disabled={alertBusy}
+                      checked={Boolean(alerts?.pref.enabled)}
+                      onChange={(e) => {
+                        const chosenChart =
+                          alerts?.pref.saved_chart_id ?? vaultCharts[0]?.id ?? null;
+                        void handleSaveAlerts(e.target.checked, chosenChart);
+                      }}
+                    />
+                    Email me exact (&le; 1.0&deg;) transits every week
+                  </label>
+
+                  {vaultCharts.length > 0 ? (
+                    <div className="field">
+                      <label htmlFor="alert-chart-select">Chart to Monitor</label>
+                      <select
+                        id="alert-chart-select"
+                        disabled={alertBusy}
+                        value={alerts?.pref.saved_chart_id ?? vaultCharts[0]?.id ?? ''}
+                        onChange={(e) =>
+                          void handleSaveAlerts(
+                            Boolean(alerts?.pref.enabled),
+                            e.target.value || null,
+                          )
+                        }
+                      >
+                        {vaultCharts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <p className="muted alerts-hint">
+                      Save a chart in your Cloud Vault to scan weekly peak transits.
+                    </p>
+                  )}
+
+                  {alerts && alerts.peak_transits.length > 0 && (
+                    <ul className="alerts-hit-list">
+                      {alerts.peak_transits.slice(0, 5).map((hit, idx) => (
+                        <li key={`${hit.date}-${hit.transit_body}-${hit.natal_point}-${idx}`}>
+                          <span className="mono muted">{hit.date}</span>{' '}
+                          <strong>
+                            {hit.transit_body} {hit.aspect} {hit.natal_point}
+                          </strong>{' '}
+                          <span className="mono">({hit.orb.toFixed(2)}°)</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="billing-sub-actions">
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      disabled={alertBusy || vaultCharts.length === 0}
+                      onClick={() => void handleSendTestDigest()}
+                    >
+                      {alertBusy ? 'Working…' : 'Send Test Digest'}
+                    </button>
+                  </div>
+                  {alertStatusMsg && (
+                    <p className="alerts-status muted" role="status">
+                      {alertStatusMsg}
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="auth-upgrade-card">
+                <div className="billing-upgrade-head">
+                  <div className="auth-upgrade-title">Upgrade to Natalis Pro</div>
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={refreshing}
+                    onClick={() => void handleRefreshStatus()}
+                  >
+                    {refreshing ? 'Refreshing…' : 'Refresh Plan Status'}
+                  </button>
+                </div>
+
+                <div className="billing-plan-list">
+                  {(billing?.plans ?? [
+                    {
+                      id: 'pro_monthly',
+                      name: 'Natalis Pro Monthly',
+                      price_label: '$9.99 / mo',
+                      badge: 'Most Popular',
+                      description:
+                        '60 full AI readings/mo, 200 chart Q&As/mo, all 6 engines, unlimited Cloud Vault.',
+                      checkout_url: null,
+                    },
+                    {
+                      id: 'pro_yearly',
+                      name: 'Natalis Pro Yearly',
+                      price_label: '$79 / yr',
+                      badge: 'Save 34%',
+                      description: 'Everything in Pro Monthly billed annually ($6.58/mo effective).',
+                      checkout_url: null,
+                    },
+                    {
+                      id: 'chart_pass',
+                      name: 'One-Time Chart Pass',
+                      price_label: '$4.99 once',
+                      badge: 'No Subscription',
+                      description:
+                        '3 full Deep Dive reports + 25 grounded Q&A credits that never expire.',
+                      checkout_url: null,
+                    },
+                  ]).map((plan) => (
+                    <div key={plan.id} className="billing-plan-card">
+                      <div className="billing-plan-head">
+                        <span className="billing-plan-name">{plan.name}</span>
+                        <span className="billing-plan-badge">{plan.badge}</span>
+                      </div>
+                      <div className="billing-plan-price mono">{plan.price_label}</div>
+                      <p className="billing-plan-desc">{plan.description}</p>
+                      {plan.checkout_url ? (
+                        <a
+                          href={plan.checkout_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={
+                            plan.id === 'pro_monthly'
+                              ? 'btn-gold-solid billing-plan-cta'
+                              : 'btn-gold-outline billing-plan-cta'
+                          }
+                        >
+                          Choose {plan.id === 'chart_pass' ? 'Chart Pass' : plan.id === 'pro_yearly' ? 'Yearly' : 'Monthly'} ↗
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-gold-outline billing-plan-cta"
+                          disabled
+                        >
+                          Checkout URL Not Configured Yet
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <p className="billing-mor-note muted">
+                  Pro also unlocks Weekly Peak Transit (&le; 1.0&deg;) email alerts. Payments &amp;
+                  taxes handled by Lemon Squeezy.
+                </p>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div className="alert alert-danger" role="alert">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="auth-modal-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={submitting}
+                onClick={() => void handleLogout()}
+              >
+                {submitting ? 'Signing Out…' : 'Sign Out'}
+              </button>
+              <button type="button" className="btn-chip" onClick={onClose}>
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="segmented-toggle auth-tabs" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'login'}
+                className={tab === 'login' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'}
+                onClick={() => {
+                  setTab('login');
+                  setErrorMsg(null);
+                }}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'register'}
+                className={
+                  tab === 'register' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'
+                }
+                onClick={() => {
+                  setTab('register');
+                  setErrorMsg(null);
+                }}
+              >
+                Create Free Account
+              </button>
+            </div>
+
+            <form className="auth-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+              {tab === 'register' && (
+                <div className="field">
+                  <label htmlFor="auth-display-name">Display Name (Optional)</label>
+                  <input
+                    id="auth-display-name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="e.g. Hannah"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                  />
+                </div>
+              )}
+
+              <div className="field">
+                <label htmlFor="auth-email">Email Address</label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="auth-password">
+                  Password {tab === 'register' && <span className="muted">(min. 8 characters)</span>}
+                </label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  autoComplete={tab === 'register' ? 'new-password' : 'current-password'}
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              {errorMsg && (
+                <div className="alert alert-danger" role="alert">
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn-gold-solid auth-full-btn"
+                disabled={submitting}
+              >
+                {submitting
+                  ? tab === 'register'
+                    ? 'Creating Account…'
+                    : 'Signing In…'
+                  : tab === 'register'
+                    ? 'Create Free Account'
+                    : 'Sign In'}
+              </button>
+            </form>
+
+            <p className="auth-free-note muted">
+              Free account includes 1 monthly Visual Digest preview, 2 chart Q&amp;As/month, and 2
+              Cloud Vault charts.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
