@@ -274,6 +274,10 @@ export function InterpretationPanel({
           <span className="pill pill-subtle">
             {ctrl.sections.length} Sections · Unfiltered
           </span>
+          <span className="pill pill-subtle print-only-pill">
+            {ctrl.style === 'digest' ? 'Visual Digest' : 'Deep Dive'} ·{' '}
+            {ctrl.tone === 'plain' ? 'Plain English' : 'Traditional'}
+          </span>
         </div>
 
         <div className="ai-header-controls no-print">

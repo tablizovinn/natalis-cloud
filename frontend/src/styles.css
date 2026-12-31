@@ -1913,6 +1913,10 @@ button {
   display: none;
 }
 
+.print-only-pill {
+  display: none;
+}
+
 @media print {
   :root {
     color-scheme: light;
@@ -2056,6 +2060,10 @@ button {
 
   .interp-section-inactive-tab {
     display: block !important;
+  }
+
+  .print-only-pill {
+    display: inline-flex !important;
   }
 
   .interp-section-body {
