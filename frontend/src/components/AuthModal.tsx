@@ -3,6 +3,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   NatalisApiError,
+  createBillingCheckout,
+  createBillingPortal,
   deleteAccount,
   fetchAuthConfig,
   fetchBillingPlans,
@@ -31,6 +33,7 @@ interface AuthModalProps {
   onAuthSuccess: () => Promise<void> | void;
   onSignedOut: () => void;
   onRefreshAccount?: () => Promise<void> | void;
+  onExternalRedirect?: (url: string) => void;
 }
 
 function UsageMeter({
@@ -78,6 +81,7 @@ export function AuthModal({
   onAuthSuccess,
   onSignedOut,
   onRefreshAccount,
+  onExternalRedirect,
 }: AuthModalProps) {
   const [tab, setTab] = useState<'login' | 'register'>(initialTab);
   const [email, setEmail] = useState('');
@@ -87,6 +91,8 @@ export function AuthModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkoutBusyPlan, setCheckoutBusyPlan] = useState<string | null>(null);
+  const [portalBusy, setPortalBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -289,9 +295,59 @@ export function AuthModal({
     }
   };
 
+  const redirectTo = (url: string) => {
+    if (onExternalRedirect) {
+      onExternalRedirect(url);
+    } else {
+      window.location.assign(url);
+    }
+  };
+
+  const handleStartCheckout = async (planId: string) => {
+    if (planId !== 'pro_monthly' && planId !== 'pro_yearly' && planId !== 'chart_pass') {
+      return;
+    }
+    setCheckoutBusyPlan(planId);
+    setErrorMsg(null);
+    try {
+      const res = await createBillingCheckout(planId);
+      redirectTo(res.checkout_url);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to start checkout right now.',
+      );
+    } finally {
+      setCheckoutBusyPlan(null);
+    }
+  };
+
+  const handleOpenPortal = async () => {
+    if (!billing?.has_billing_portal && portalUrl) {
+      redirectTo(portalUrl);
+      return;
+    }
+    setPortalBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await createBillingPortal();
+      redirectTo(res.customer_portal_url);
+    } catch (err) {
+      if (portalUrl) {
+        redirectTo(portalUrl);
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Unable to open billing portal right now.',
+        );
+      }
+    } finally {
+      setPortalBusy(false);
+    }
+  };
+
   const isPro = account?.user.tier === 'pro';
   const activeSub = billing?.subscription ?? account?.subscription ?? null;
   const portalUrl = billing?.customer_portal_url ?? (activeSub?.customer_portal_url || null);
+  const hasPortal = Boolean(billing?.has_billing_portal || portalUrl);
   const periodEndDate = formatDateOnly(activeSub?.current_period_end);
 
   return (
@@ -389,15 +445,15 @@ export function AuthModal({
                     )}
                   </div>
                   <div className="billing-sub-actions">
-                    {portalUrl && (
-                      <a
-                        href={portalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                    {hasPortal && (
+                      <button
+                        type="button"
                         className="btn-gold-outline billing-plan-cta"
+                        disabled={portalBusy}
+                        onClick={() => void handleOpenPortal()}
                       >
-                        Manage Billing &amp; Invoices ↗
-                      </a>
+                        {portalBusy ? 'Opening Portal…' : 'Manage Billing & Invoices ↗'}
+                      </button>
                     )}
                     <button
                       type="button"
@@ -510,7 +566,7 @@ export function AuthModal({
                       badge: 'Most Popular',
                       description:
                         '60 full AI readings/mo, 200 chart Q&As/mo, all 6 engines, unlimited Cloud Vault.',
-                      checkout_url: null,
+                      available: false,
                     },
                     {
                       id: 'pro_yearly',
@@ -518,7 +574,7 @@ export function AuthModal({
                       price_label: '$79 / yr',
                       badge: 'Save 34%',
                       description: 'Everything in Pro Monthly billed annually ($6.58/mo effective).',
-                      checkout_url: null,
+                      available: false,
                     },
                     {
                       id: 'chart_pass',
@@ -527,7 +583,7 @@ export function AuthModal({
                       badge: 'No Subscription',
                       description:
                         '3 full Deep Dive reports + 25 grounded Q&A credits that never expire.',
-                      checkout_url: null,
+                      available: false,
                     },
                   ]).map((plan) => (
                     <div key={plan.id} className="billing-plan-card">
@@ -537,26 +593,28 @@ export function AuthModal({
                       </div>
                       <div className="billing-plan-price mono">{plan.price_label}</div>
                       <p className="billing-plan-desc">{plan.description}</p>
-                      {plan.checkout_url ? (
-                        <a
-                          href={plan.checkout_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                      {plan.available ? (
+                        <button
+                          type="button"
+                          disabled={checkoutBusyPlan !== null}
+                          onClick={() => void handleStartCheckout(plan.id)}
                           className={
                             plan.id === 'pro_monthly'
                               ? 'btn-gold-solid billing-plan-cta'
                               : 'btn-gold-outline billing-plan-cta'
                           }
                         >
-                          Choose {plan.id === 'chart_pass' ? 'Chart Pass' : plan.id === 'pro_yearly' ? 'Yearly' : 'Monthly'} ↗
-                        </a>
+                          {checkoutBusyPlan === plan.id
+                            ? 'Opening Checkout…'
+                            : `Choose ${plan.id === 'chart_pass' ? 'Chart Pass' : plan.id === 'pro_yearly' ? 'Yearly' : 'Monthly'} ↗`}
+                        </button>
                       ) : (
                         <button
                           type="button"
                           className="btn-gold-outline billing-plan-cta"
                           disabled
                         >
-                          Checkout URL Not Configured Yet
+                          Checkout Not Configured Yet
                         </button>
                       )}
                     </div>
@@ -564,7 +622,7 @@ export function AuthModal({
                 </div>
                 <p className="billing-mor-note muted">
                   Pro also unlocks Weekly Peak Transit (&le; 1.0&deg;) email alerts. Payments &amp;
-                  taxes handled by Lemon Squeezy.
+                  taxes handled by Creem.
                 </p>
               </div>
             )}
@@ -589,7 +647,7 @@ export function AuthModal({
                     alert settings.{' '}
                     {isPro && (
                       <strong>
-                        Cancel your active Lemon Squeezy subscription first via Manage Billing.
+                        Cancel your active Creem subscription first via Manage Billing.
                       </strong>
                     )}
                   </p>

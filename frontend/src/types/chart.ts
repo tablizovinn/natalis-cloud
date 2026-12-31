@@ -716,12 +716,13 @@ export interface BillingPlanInfo {
   price_label: string;
   badge: string;
   description: string;
-  checkout_url: string | null;
+  available: boolean;
 }
 
 export interface BillingPlansResponse {
   configured: boolean;
   plans: BillingPlanInfo[];
+  has_billing_portal: boolean;
   customer_portal_url: string | null;
   subscription: SubscriptionSummary | null;
 }

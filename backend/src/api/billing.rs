@@ -1,37 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! HTTP handlers for Phase 3 Lemon Squeezy billing endpoints:
-//! - `GET  /api/v1/billing/plans`   — Public plan catalog (personalized when signed in)
-//! - `POST /api/v1/billing/webhook` — Constant-time HMAC-SHA256 verified webhook handler
+//! HTTP handlers for Phase 3 Creem (`creem.io`) billing endpoints:
+//! - `GET  /api/v1/billing/plans`    — Public plan catalog & user subscription summary
+//! - `POST /api/v1/billing/checkout` — Authenticated Creem checkout session creator
+//! - `POST /api/v1/billing/portal`   — Authenticated Creem customer billing portal link creator
+//! - `POST /api/v1/billing/webhook`  — Constant-time HMAC-SHA256 `creem-signature` webhook handler
 
-use crate::api::saas::{AuthRuntime, resolve_optional_user};
+use crate::api::saas::{AuthRuntime, require_user, resolve_optional_user};
 use crate::api::{ApiError, AppState};
 use crate::saas::billing::{
     BillingConfig, BillingError, BillingPlanInfo, SubscriptionSummary, build_plans_catalog,
-    get_latest_subscription, process_lemon_squeezy_webhook, verify_lemon_squeezy_signature,
+    create_creem_checkout_session, create_creem_portal_session, get_latest_subscription,
+    get_latest_subscription_customer_id, process_creem_webhook, verify_creem_signature,
 };
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-/// Runtime billing config injected via Axum `Extension`.
+/// Runtime billing config & shared HTTP client injected via Axum `Extension`.
 #[derive(Debug, Clone)]
 pub struct BillingRuntime {
     pub config: BillingConfig,
+    pub http: reqwest::Client,
 }
 
 #[derive(Debug, Serialize)]
 pub struct BillingPlansResponse {
     pub configured: bool,
     pub plans: Vec<BillingPlanInfo>,
+    pub has_billing_portal: bool,
     pub customer_portal_url: Option<String>,
     pub subscription: Option<SubscriptionSummary>,
 }
 
-/// `GET /api/v1/billing/plans` — Returns plan pricing & checkout links (personalized if logged in).
+#[derive(Debug, Deserialize)]
+pub struct CheckoutRequest {
+    pub plan: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CheckoutResponse {
+    pub checkout_url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PortalResponse {
+    pub customer_portal_url: String,
+}
+
+/// `GET /api/v1/billing/plans` — Returns plan pricing, availability & active subscription summary.
 pub async fn billing_plans_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
@@ -42,13 +62,19 @@ pub async fn billing_plans_handler(
         .await
         .ok()
         .flatten();
-    let plans = build_plans_catalog(&billing_rt.config, user.as_ref());
+    let plans = build_plans_catalog(&billing_rt.config);
 
-    let subscription = match user.as_ref() {
-        Some(u) => get_latest_subscription(&state.pool, u.id)
-            .await
-            .map_err(|e| ApiError::internal("database_error", e.to_string()))?,
-        None => None,
+    let (subscription, customer_id) = match user.as_ref() {
+        Some(u) => {
+            let sub = get_latest_subscription(&state.pool, u.id)
+                .await
+                .map_err(|e| ApiError::internal("database_error", e.to_string()))?;
+            let cid = get_latest_subscription_customer_id(&state.pool, u.id)
+                .await
+                .map_err(|e| ApiError::internal("database_error", e.to_string()))?;
+            (sub, cid)
+        }
+        None => (None, None),
     };
 
     let customer_portal_url = subscription
@@ -57,17 +83,67 @@ pub async fn billing_plans_handler(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
+    let has_billing_portal = (customer_id.is_some() && billing_rt.config.is_api_configured())
+        || customer_portal_url.is_some();
+
     Ok(Json(BillingPlansResponse {
         configured: billing_rt.config.is_checkout_configured(),
         plans,
+        has_billing_portal,
         customer_portal_url,
         subscription,
     }))
 }
 
-/// `POST /api/v1/billing/webhook` — Verifies Lemon Squeezy `X-Signature` HMAC-SHA256
+/// `POST /api/v1/billing/checkout` — Creates a Creem hosted checkout session for the signed-in user.
+pub async fn billing_checkout_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    Extension(billing_rt): Extension<BillingRuntime>,
+    headers: HeaderMap,
+    Json(payload): Json<CheckoutRequest>,
+) -> Result<Json<CheckoutResponse>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    let checkout_url =
+        create_creem_checkout_session(&billing_rt.http, &billing_rt.config, &user, &payload.plan)
+            .await
+            .map_err(map_billing_error)?;
+
+    Ok(Json(CheckoutResponse { checkout_url }))
+}
+
+/// `POST /api/v1/billing/portal` — Generates a fresh passwordless Creem billing portal link.
+pub async fn billing_portal_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    Extension(billing_rt): Extension<BillingRuntime>,
+    headers: HeaderMap,
+) -> Result<Json<PortalResponse>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    let customer_id = get_latest_subscription_customer_id(&state.pool, user.id)
+        .await
+        .map_err(|e| ApiError::internal("database_error", e.to_string()))?;
+
+    let Some(cid) = customer_id else {
+        return Err(ApiError::not_found(
+            "no_billing_customer",
+            "No billing customer record found for this account.",
+        ));
+    };
+
+    let customer_portal_url =
+        create_creem_portal_session(&billing_rt.http, &billing_rt.config, &cid)
+            .await
+            .map_err(map_billing_error)?;
+
+    Ok(Json(PortalResponse {
+        customer_portal_url,
+    }))
+}
+
+/// `POST /api/v1/billing/webhook` — Verifies Creem `creem-signature` HMAC-SHA256
 /// and updates `subscriptions`, `users.tier`, and Chart Pass credits atomically.
-pub async fn lemon_squeezy_webhook_handler(
+pub async fn creem_webhook_handler(
     State(state): State<AppState>,
     Extension(billing_rt): Extension<BillingRuntime>,
     headers: HeaderMap,
@@ -82,42 +158,34 @@ pub async fn lemon_squeezy_webhook_handler(
     else {
         return Err(ApiError::service_unavailable(
             "billing_not_configured",
-            "LEMONSQUEEZY_WEBHOOK_SECRET is not configured on this server.",
+            "CREEM_WEBHOOK_SECRET is not configured on this server.",
             None,
         ));
     };
 
     let sig_header = headers
-        .get("x-signature")
+        .get("creem-signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
 
-    if !verify_lemon_squeezy_signature(secret, &body, sig_header) {
-        warn!("rejected Lemon Squeezy webhook with invalid or missing X-Signature");
+    if !verify_creem_signature(secret, &body, sig_header) {
+        warn!("rejected Creem webhook with invalid or missing creem-signature");
         return Err(ApiError::unauthorized(
             "invalid_signature",
             "Invalid webhook signature.",
         ));
     }
 
-    let outcome = process_lemon_squeezy_webhook(&state.pool, &billing_rt.config, &body)
+    let outcome = process_creem_webhook(&state.pool, &billing_rt.config, &body)
         .await
-        .map_err(|err| match err {
-            BillingError::InvalidPayload(msg) => {
-                ApiError::unprocessable("invalid_webhook_payload", msg, None)
-            }
-            BillingError::Database(e) => {
-                ApiError::internal("database_error", format!("Database error: {e}"))
-            }
-            BillingError::Store(e) => ApiError::internal("billing_error", e.to_string()),
-        })?;
+        .map_err(map_billing_error)?;
 
     info!(
         event = %outcome.event_name,
         applied = outcome.applied,
         duplicate = outcome.duplicate,
         detail = %outcome.detail,
-        "processed Lemon Squeezy webhook"
+        "processed Creem webhook"
     );
 
     Ok((
@@ -130,4 +198,26 @@ pub async fn lemon_squeezy_webhook_handler(
             "detail": outcome.detail,
         })),
     ))
+}
+
+fn map_billing_error(err: BillingError) -> ApiError {
+    match err {
+        BillingError::InvalidPlan(msg) | BillingError::InvalidPayload(msg) => {
+            ApiError::unprocessable("invalid_billing_request", msg, None)
+        }
+        BillingError::NotConfigured(msg) => {
+            ApiError::service_unavailable("billing_not_configured", msg, None)
+        }
+        BillingError::Upstream(msg) => {
+            warn!(error = %msg, "Creem upstream API error");
+            ApiError::bad_gateway(
+                "billing_upstream_error",
+                "Payment provider returned an error. Please try again shortly.",
+            )
+        }
+        BillingError::Database(e) => {
+            ApiError::internal("database_error", format!("Database error: {e}"))
+        }
+        BillingError::Store(e) => ApiError::internal("billing_error", e.to_string()),
+    }
 }

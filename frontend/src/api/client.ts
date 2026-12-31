@@ -332,6 +332,32 @@ export async function fetchBillingPlans(signal?: AbortSignal): Promise<BillingPl
   return (await resp.json()) as BillingPlansResponse;
 }
 
+export async function createBillingCheckout(
+  plan: 'pro_monthly' | 'pro_yearly' | 'chart_pass',
+): Promise<{ checkout_url: string }> {
+  const resp = await fetch(`${API_BASE}/api/v1/billing/checkout`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan }),
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as { checkout_url: string };
+}
+
+export async function createBillingPortal(): Promise<{ customer_portal_url: string }> {
+  const resp = await fetch(`${API_BASE}/api/v1/billing/portal`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as { customer_portal_url: string };
+}
+
 export async function fetchTransitAlerts(signal?: AbortSignal): Promise<TransitAlertsResponse> {
   const resp = await fetch(`${API_BASE}/api/v1/alerts/transits`, {
     credentials: 'include',

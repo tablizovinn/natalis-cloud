@@ -150,7 +150,7 @@ async fn run() -> Result<(), String> {
     info!(
         billing_checkout_configured = billing.is_checkout_configured(),
         billing_webhook_configured = billing.is_webhook_configured(),
-        "initialized Lemon Squeezy billing config"
+        "initialized Creem billing config"
     );
 
     let alerts = load_alerts_config_from_env()?;
@@ -323,14 +323,18 @@ fn load_llm_config_from_env() -> Result<LlmConfig, String> {
 }
 
 fn load_billing_config_from_env() -> BillingConfig {
+    let default_success_url = non_empty_env("LLM_SITE_URL")
+        .or_else(|| non_empty_env("CORS_ALLOWED_ORIGIN"))
+        .map(|origin| format!("{}/?billing=success", origin.trim_end_matches('/')));
+
     BillingConfig {
-        webhook_secret: non_empty_env("LEMONSQUEEZY_WEBHOOK_SECRET"),
-        pro_monthly_checkout_url: non_empty_env("LEMONSQUEEZY_CHECKOUT_PRO_MONTHLY"),
-        pro_yearly_checkout_url: non_empty_env("LEMONSQUEEZY_CHECKOUT_PRO_YEARLY"),
-        chart_pass_checkout_url: non_empty_env("LEMONSQUEEZY_CHECKOUT_CHART_PASS"),
-        pro_monthly_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_PRO_MONTHLY"),
-        pro_yearly_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_PRO_YEARLY"),
-        chart_pass_variant_id: non_empty_env("LEMONSQUEEZY_VARIANT_CHART_PASS"),
+        api_key: non_empty_env("CREEM_API_KEY"),
+        webhook_secret: non_empty_env("CREEM_WEBHOOK_SECRET"),
+        api_base_url: non_empty_env("CREEM_API_BASE_URL"),
+        success_url: non_empty_env("CREEM_SUCCESS_URL").or(default_success_url),
+        pro_monthly_product_id: non_empty_env("CREEM_PRODUCT_PRO_MONTHLY"),
+        pro_yearly_product_id: non_empty_env("CREEM_PRODUCT_PRO_YEARLY"),
+        chart_pass_product_id: non_empty_env("CREEM_PRODUCT_CHART_PASS"),
     }
 }
 

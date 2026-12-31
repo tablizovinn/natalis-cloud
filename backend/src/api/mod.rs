@@ -21,7 +21,10 @@ use crate::api::alerts::{
     AlertsRuntime, get_transit_alerts_handler, send_test_transit_digest_handler,
     unsubscribe_transit_alerts_handler, update_transit_alerts_handler,
 };
-use crate::api::billing::{BillingRuntime, billing_plans_handler, lemon_squeezy_webhook_handler};
+use crate::api::billing::{
+    BillingRuntime, billing_checkout_handler, billing_plans_handler, billing_portal_handler,
+    creem_webhook_handler,
+};
 use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
     AuthRuntime, auth_config_handler, authorize_and_route_ask, commit_ask_usage,
@@ -108,7 +111,7 @@ pub struct ApiConfig {
     pub auth_required: bool,
     /// Session token signer/verifier for auth and vault routes.
     pub auth: AuthService,
-    /// Lemon Squeezy checkout URLs, variant IDs, and webhook signing secret.
+    /// Creem API key, product IDs, and webhook signing secret.
     pub billing: BillingConfig,
     /// Resend email digest configuration for weekly Peak Transit alerts.
     pub alerts: AlertsConfig,
@@ -265,6 +268,8 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             axum::routing::delete(delete_vault_chart_handler),
         )
         .route("/api/v1/billing/plans", get(billing_plans_handler))
+        .route("/api/v1/billing/checkout", post(billing_checkout_handler))
+        .route("/api/v1/billing/portal", post(billing_portal_handler))
         .route(
             "/api/v1/alerts/transits",
             get(get_transit_alerts_handler).put(update_transit_alerts_handler),
@@ -291,6 +296,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     };
     let billing_runtime = BillingRuntime {
         config: config.billing.clone(),
+        http: shared_http.clone(),
     };
     let alerts_runtime = AlertsRuntime {
         config: config.alerts.clone(),
@@ -299,10 +305,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
 
     let mut router = Router::new()
         .route("/api/v1/health", get(health_handler))
-        .route(
-            "/api/v1/billing/webhook",
-            post(lemon_squeezy_webhook_handler),
-        )
+        .route("/api/v1/billing/webhook", post(creem_webhook_handler))
         .merge(math_routes)
         .merge(interpret_routes)
         .merge(saas_routes)
@@ -517,6 +520,17 @@ impl ApiError {
                 code: code.into(),
                 message: message.into(),
                 details,
+            },
+        }
+    }
+
+    pub(crate) fn bad_gateway(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            body: ApiErrorBody {
+                code: code.into(),
+                message: message.into(),
+                details: None,
             },
         }
     }

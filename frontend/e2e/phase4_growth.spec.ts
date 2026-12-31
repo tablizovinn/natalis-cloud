@@ -89,26 +89,27 @@ test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
     await page.locator('.vault-save-row').getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('.vault-chip-load', { hasText: 'Alert Test Chart' })).toBeVisible();
 
-    // Upgrade to Pro via signed webhook
+    // Upgrade to Pro via signed Creem webhook
     const baseUrl = new URL(page.url()).origin;
     const webhookBody = JSON.stringify({
-      meta: { event_name: 'subscription_created', custom_data: { plan: 'pro_monthly' } },
-      data: {
-        id: `e2e-alert-sub-${Date.now()}`,
-        attributes: {
-          customer_id: 9002,
-          variant_id: 101,
-          user_email: uniqueEmail,
-          status: 'active',
-          renews_at: '2027-01-31T00:00:00Z',
-          updated_at: new Date().toISOString(),
+      id: `evt_alert_${Date.now()}`,
+      eventType: 'subscription.active',
+      object: {
+        id: `sub_alert_${Date.now()}`,
+        status: 'active',
+        customer: {
+          id: `cust_alert_${Date.now()}`,
+          email: uniqueEmail,
         },
+        product: { id: 'prod_e2e_pro_monthly' },
+        current_period_end_date: '2027-01-31T00:00:00.000Z',
+        metadata: { plan: 'pro_monthly' },
       },
     });
     const sig = createHmac('sha256', E2E_WEBHOOK_SECRET).update(webhookBody).digest('hex');
     const resp = await fetch(`${baseUrl}/api/v1/billing/webhook`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Signature': sig },
+      headers: { 'Content-Type': 'application/json', 'creem-signature': sig },
       body: webhookBody,
     });
     expect(resp.ok).toBe(true);

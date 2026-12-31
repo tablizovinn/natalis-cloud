@@ -183,50 +183,61 @@ test.describe('Natalis Cloud Phase 2 SaaS E2E (Auth, Cloud Vault, Quotas, Cache 
     await qaPanel.getByRole('button', { name: 'Ask' }).click();
     await expect(qaPanel.locator('.saas-gate-banner')).toContainText('Monthly Quota Reached');
 
-    // 6. Phase 3 Lemon Squeezy checkout links + HMAC-signed webhook upgrade (FREE -> PRO live)
+    // 6. Phase 3 Creem checkout creation + HMAC-signed webhook upgrade (FREE -> PRO live) + portal link
     await page.locator('.account-pill').click();
-    const monthlyLink = page.getByRole('link', { name: /Choose Monthly/i });
-    await expect(monthlyLink).toBeVisible();
-    const checkoutHref = (await monthlyLink.getAttribute('href')) ?? '';
-    expect(checkoutHref).toContain('checkout[custom][user_id]=');
-    await expect(page.getByRole('link', { name: /Choose Yearly/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Choose Chart Pass/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Choose Monthly/i })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /Choose Yearly/i })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /Choose Chart Pass/i })).toBeEnabled();
+
+    const checkoutResult = await page.evaluate(async () => {
+      const resp = await fetch('/api/v1/billing/checkout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan: 'pro_monthly' }),
+      });
+      return { ok: resp.ok, body: (await resp.json()) as { checkout_url?: string } };
+    });
+    expect(checkoutResult.ok).toBe(true);
+    expect(checkoutResult.body.checkout_url).toContain('checkout.creem.io/test/');
 
     const baseUrl = new URL(page.url()).origin;
     const webhookBody = JSON.stringify({
-      meta: {
-        event_name: 'subscription_created',
-        custom_data: { plan: 'pro_monthly' },
-      },
-      data: {
-        id: `e2e-sub-${Date.now()}`,
-        attributes: {
-          customer_id: 9001,
-          variant_id: 101,
-          user_email: uniqueEmail,
-          status: 'active',
-          renews_at: '2027-01-31T00:00:00Z',
-          updated_at: new Date().toISOString(),
-          urls: {
-            customer_portal: 'https://natalis.lemonsqueezy.com/billing?token=e2e',
-          },
+      id: `evt_e2e_${Date.now()}`,
+      eventType: 'subscription.active',
+      object: {
+        id: `sub_e2e_${Date.now()}`,
+        status: 'active',
+        customer: {
+          id: `cust_e2e_${Date.now()}`,
+          email: uniqueEmail,
         },
+        product: { id: 'prod_e2e_pro_monthly' },
+        current_period_end_date: '2027-01-31T00:00:00.000Z',
+        metadata: { plan: 'pro_monthly' },
       },
     });
     const sig = createHmac('sha256', E2E_WEBHOOK_SECRET).update(webhookBody).digest('hex');
     const webhookResp = await fetch(`${baseUrl}/api/v1/billing/webhook`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Signature': sig },
+      headers: { 'Content-Type': 'application/json', 'creem-signature': sig },
       body: webhookBody,
     });
     expect(webhookResp.ok).toBe(true);
 
     await page.getByRole('button', { name: 'Refresh Plan Status' }).click();
     await expect(page.locator('.account-pill')).toContainText('PRO');
-    await expect(page.getByRole('link', { name: /Manage Billing & Invoices/i })).toHaveAttribute(
-      'href',
-      'https://natalis.lemonsqueezy.com/billing?token=e2e',
-    );
+    await expect(page.getByRole('button', { name: /Manage Billing & Invoices/i })).toBeVisible();
+
+    const portalResult = await page.evaluate(async () => {
+      const resp = await fetch('/api/v1/billing/portal', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      return { ok: resp.ok, body: (await resp.json()) as { customer_portal_url?: string } };
+    });
+    expect(portalResult.ok).toBe(true);
+    expect(portalResult.body.customer_portal_url).toBe('https://creem.io/portal/mock-e2e-token');
 
     // 7. Sign Out & Guest Local fallback
     await page.getByRole('button', { name: 'Sign Out' }).click();

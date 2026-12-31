@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! SaaS account authentication, PostgreSQL cloud chart vault, reading cache,
-//! Free/Pro/Chart-Pass quota enforcement (Phase 2A), and Lemon Squeezy billing (Phase 3).
+//! Free/Pro/Chart-Pass quota enforcement (Phase 2A), and Creem billing (Phase 3).
 
 pub mod alerts;
 pub mod auth;
@@ -19,9 +19,10 @@ pub use alerts::{
 pub use auth::{AuthError, AuthService, SESSION_COOKIE_NAME, SessionClaims};
 pub use billing::{
     BillingConfig, BillingError, BillingPlanInfo, CHART_PASS_ASK_CREDITS,
-    CHART_PASS_REPORT_CREDITS, SubscriptionSummary, WebhookOutcome,
-    build_personalized_checkout_url, build_plans_catalog, get_latest_subscription,
-    process_lemon_squeezy_webhook, verify_lemon_squeezy_signature,
+    CHART_PASS_REPORT_CREDITS, DEFAULT_CREEM_LIVE_API_URL, DEFAULT_CREEM_TEST_API_URL,
+    SubscriptionSummary, WebhookOutcome, build_plans_catalog, create_creem_checkout_session,
+    create_creem_portal_session, get_latest_subscription, get_latest_subscription_customer_id,
+    process_creem_webhook, verify_creem_signature,
 };
 pub use store::{
     AiAccessDecision, CachedReading, CachedSection, FREE_MAX_VAULT_CHARTS, FREE_MONTHLY_ASKS,

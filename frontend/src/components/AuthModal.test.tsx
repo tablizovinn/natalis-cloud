@@ -32,6 +32,7 @@ const FREE_ACCOUNT: MeResponse = {
 
 const SAMPLE_PLANS: BillingPlansResponse = {
   configured: true,
+  has_billing_portal: false,
   customer_portal_url: null,
   subscription: null,
   plans: [
@@ -41,7 +42,7 @@ const SAMPLE_PLANS: BillingPlansResponse = {
       price_label: '$9.99 / mo',
       badge: 'Most Popular',
       description: '60 full AI readings/mo, 200 chart Q&As/mo, unlimited Cloud Vault.',
-      checkout_url: 'https://natalis.lemonsqueezy.com/checkout/buy/pro-mo?checkout[custom][user_id]=user-1',
+      available: true,
     },
     {
       id: 'pro_yearly',
@@ -49,7 +50,7 @@ const SAMPLE_PLANS: BillingPlansResponse = {
       price_label: '$79 / yr',
       badge: 'Save 34%',
       description: 'Everything in Pro Monthly billed annually.',
-      checkout_url: 'https://natalis.lemonsqueezy.com/checkout/buy/pro-yr?checkout[custom][user_id]=user-1',
+      available: true,
     },
     {
       id: 'chart_pass',
@@ -57,7 +58,7 @@ const SAMPLE_PLANS: BillingPlansResponse = {
       price_label: '$4.99 once',
       badge: 'No Subscription',
       description: '3 full Deep Dive reports + 25 Q&A credits.',
-      checkout_url: 'https://natalis.lemonsqueezy.com/checkout/buy/pass?checkout[custom][user_id]=user-1',
+      available: true,
     },
   ],
 };
@@ -84,6 +85,22 @@ function mockPlansFetch(
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
+      );
+    }
+    if (url.includes('/api/v1/billing/checkout') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ checkout_url: 'https://checkout.creem.io/test/ch_123' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
+    if (url.includes('/api/v1/billing/portal') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ customer_portal_url: 'https://creem.io/portal/tok-xyz' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
       );
     }
     if (url.includes('/api/v1/auth/register') && init?.method === 'POST') {
@@ -193,13 +210,14 @@ describe('AuthModal', () => {
     );
   });
 
-  it('shows tier badge, monthly usage meters, Lemon Squeezy checkout links, and signs out cleanly', async () => {
+  it('shows tier badge, monthly usage meters, Creem checkout buttons, and signs out cleanly', async () => {
     const user = userEvent.setup();
     const fetchMock = mockPlansFetch();
     vi.stubGlobal('fetch', fetchMock);
 
     const onSignedOut = vi.fn();
     const onClose = vi.fn();
+    const onExternalRedirect = vi.fn();
 
     render(
       <AuthModal
@@ -209,6 +227,7 @@ describe('AuthModal', () => {
         onClose={onClose}
         onAuthSuccess={vi.fn()}
         onSignedOut={onSignedOut}
+        onExternalRedirect={onExternalRedirect}
       />,
     );
 
@@ -219,13 +238,22 @@ describe('AuthModal', () => {
     expect(screen.getAllByText('1 / 2')).toHaveLength(2);
     expect(screen.getByText('Cloud Vault Charts')).toBeInTheDocument();
 
-    const monthlyLink = await screen.findByRole('link', { name: /Choose Monthly/i });
-    expect(monthlyLink).toHaveAttribute(
-      'href',
-      expect.stringContaining('checkout[custom][user_id]=user-1'),
+    const monthlyBtn = await screen.findByRole('button', { name: /Choose Monthly/i });
+    expect(screen.getByRole('button', { name: /Choose Yearly/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose Chart Pass/i })).toBeInTheDocument();
+
+    await user.click(monthlyBtn);
+    await waitFor(() => {
+      expect(onExternalRedirect).toHaveBeenCalledWith('https://checkout.creem.io/test/ch_123');
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/billing/checkout',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ plan: 'pro_monthly' }),
+      }),
     );
-    expect(screen.getByRole('link', { name: /Choose Yearly/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Choose Chart Pass/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Sign Out' }));
 
@@ -235,21 +263,22 @@ describe('AuthModal', () => {
     });
   });
 
-  it('shows Manage Billing portal link for active Pro subscribers', async () => {
-    vi.stubGlobal(
-      'fetch',
-      mockPlansFetch({
-        configured: true,
-        customer_portal_url: 'https://natalis.lemonsqueezy.com/billing?token=xyz',
-        subscription: {
-          plan: 'pro_monthly',
-          status: 'active',
-          current_period_end: '2027-01-31T00:00:00Z',
-          customer_portal_url: 'https://natalis.lemonsqueezy.com/billing?token=xyz',
-        },
-        plans: SAMPLE_PLANS.plans,
-      }),
-    );
+  it('opens dynamic Creem billing portal for active Pro subscribers', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockPlansFetch({
+      configured: true,
+      has_billing_portal: true,
+      customer_portal_url: null,
+      subscription: {
+        plan: 'pro_monthly',
+        status: 'active',
+        current_period_end: '2027-01-31T00:00:00Z',
+        customer_portal_url: '',
+      },
+      plans: SAMPLE_PLANS.plans,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onExternalRedirect = vi.fn();
 
     render(
       <AuthModal
@@ -268,15 +297,24 @@ describe('AuthModal', () => {
         onClose={vi.fn()}
         onAuthSuccess={vi.fn()}
         onSignedOut={vi.fn()}
+        onExternalRedirect={onExternalRedirect}
       />,
     );
 
     expect(screen.getAllByText('PRO').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Weekly Peak Transit Alerts/i)).toBeInTheDocument();
-    const portalLink = await screen.findByRole('link', { name: /Manage Billing/i });
-    expect(portalLink).toHaveAttribute(
-      'href',
-      'https://natalis.lemonsqueezy.com/billing?token=xyz',
+    const portalBtn = await screen.findByRole('button', { name: /Manage Billing/i });
+    await user.click(portalBtn);
+
+    await waitFor(() => {
+      expect(onExternalRedirect).toHaveBeenCalledWith('https://creem.io/portal/tok-xyz');
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/billing/portal',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+      }),
     );
   });
 

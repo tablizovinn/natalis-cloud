@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Integration tests for Phase 3 Lemon Squeezy billing & HMAC webhooks:
-//! - `GET /api/v1/billing/plans` returns personalized checkout URLs when authenticated
-//! - `POST /api/v1/billing/webhook` rejects missing/tampered signatures (`401`) and unset secrets (`503`)
-//! - Subscription lifecycle (`subscription_created` -> `cancelled` -> `expired`) syncs `users.tier` & portal URL
-//! - Chart Pass `order_created` grants credits strictly once (idempotent on duplicate retry) and `order_refunded` revokes them
+//! Integration tests for Phase 3 Creem (`creem.io`) billing & HMAC webhooks:
+//! - `GET /api/v1/billing/plans` returns plan availability for all 3 products
+//! - `POST /api/v1/billing/checkout` creates a server-side Creem checkout session and returns `checkout_url`
+//! - `POST /api/v1/billing/webhook` rejects missing/tampered `creem-signature` (`401`) and unset secrets (`503`)
+//! - Subscription lifecycle (`subscription.active` -> `subscription.scheduled_cancel` -> `subscription.canceled`) syncs `users.tier` and enables `POST /api/v1/billing/portal`
+//! - Chart Pass `checkout.completed` grants credits strictly once (idempotent on duplicate retry) and `refund.created` revokes them
 
-use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::routing::post;
+use axum::{Json, Router};
 use hmac::{Hmac, Mac};
 use natalis::api::{ApiConfig, AppState, build_router};
 use natalis::db::{connect_pool, run_migrations};
@@ -17,6 +19,7 @@ use natalis::interpreter::{DEFAULT_FREE_MODEL, DEFAULT_PRO_MODEL, LlmConfig, Llm
 use natalis::saas::{
     AuthService, BillingConfig, CHART_PASS_ASK_CREDITS, CHART_PASS_REPORT_CREDITS,
 };
+use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::PgPool;
 use std::path::PathBuf;
@@ -24,12 +27,80 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const WEBHOOK_SECRET: &str = "test-ls-webhook-secret-9876543210";
+const CREEM_API_KEY: &str = "creem_test_api_key_12345";
+const WEBHOOK_SECRET: &str = "test-creem-webhook-secret-9876543210";
 
 fn sign_payload(secret: &str, body: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
     mac.update(body);
     Ok(hex::encode(mac.finalize().into_bytes()))
+}
+
+async fn spawn_mock_creem_server() -> Result<String, Box<dyn std::error::Error>> {
+    let app = Router::new()
+        .route(
+            "/v1/checkouts",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                let key = headers
+                    .get("x-api-key")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                if key != CREEM_API_KEY {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "error": "invalid_api_key" })),
+                    );
+                }
+                let product_id = body
+                    .get("product_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("missing");
+                let user_id = body
+                    .pointer("/metadata/user_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("missing");
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": "ch_test_123",
+                        "checkout_url": format!("https://checkout.creem.io/test/ch_test_123?product={product_id}&uid={user_id}"),
+                        "status": "pending"
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/v1/customers/billing",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                let key = headers
+                    .get("x-api-key")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                if key != CREEM_API_KEY {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "error": "invalid_api_key" })),
+                    );
+                }
+                let customer_id = body
+                    .get("customer_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("missing");
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "customer_portal_link": format!("https://creem.io/portal/{customer_id}")
+                    })),
+                )
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(format!("http://{addr}"))
 }
 
 async fn build_billing_app(
@@ -68,21 +139,15 @@ async fn build_billing_app(
     Ok((build_router(state, &api_cfg), pool))
 }
 
-fn sample_billing_config() -> BillingConfig {
+fn sample_billing_config(api_base_url: Option<String>) -> BillingConfig {
     BillingConfig {
+        api_key: Some(CREEM_API_KEY.to_string()),
         webhook_secret: Some(WEBHOOK_SECRET.to_string()),
-        pro_monthly_checkout_url: Some(
-            "https://natalis.lemonsqueezy.com/checkout/buy/pro-mo".to_string(),
-        ),
-        pro_yearly_checkout_url: Some(
-            "https://natalis.lemonsqueezy.com/checkout/buy/pro-yr".to_string(),
-        ),
-        chart_pass_checkout_url: Some(
-            "https://natalis.lemonsqueezy.com/checkout/buy/chart-pass".to_string(),
-        ),
-        pro_monthly_variant_id: Some("101".to_string()),
-        pro_yearly_variant_id: Some("102".to_string()),
-        chart_pass_variant_id: Some("103".to_string()),
+        api_base_url,
+        success_url: Some("https://natalis.app/?billing=success".to_string()),
+        pro_monthly_product_id: Some("prod_pro_monthly".to_string()),
+        pro_yearly_product_id: Some("prod_pro_yearly".to_string()),
+        chart_pass_product_id: Some("prod_chart_pass".to_string()),
     }
 }
 
@@ -90,7 +155,7 @@ async fn register_test_user(
     app: &Router,
     email: &str,
 ) -> Result<(Uuid, String), Box<dyn std::error::Error>> {
-    let body = serde_json::json!({
+    let body = json!({
         "email": email,
         "password": "super-secure-password",
         "display_name": "Billing Tester",
@@ -107,7 +172,7 @@ async fn register_test_user(
         )
         .await?;
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let json: serde_json::Value =
+    let json: Value =
         serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1024 * 64).await?)?;
     let id_str = json
         .pointer("/user/id")
@@ -134,9 +199,10 @@ async fn cleanup_billing_user(pool: &PgPool, uid: Uuid) -> Result<(), sqlx::Erro
 }
 
 #[tokio::test]
-async fn billing_plans_personalizes_checkout_urls_for_authenticated_user()
--> Result<(), Box<dyn std::error::Error>> {
-    let (app, pool) = build_billing_app(sample_billing_config()).await?;
+async fn billing_plans_and_checkout_create_creem_session() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mock_url = spawn_mock_creem_server().await?;
+    let (app, pool) = build_billing_app(sample_billing_config(Some(mock_url))).await?;
     let email = format!("plans-{}@example.com", Uuid::new_v4());
     let (uid, token) = register_test_user(&app, &email).await?;
 
@@ -151,22 +217,43 @@ async fn billing_plans_personalizes_checkout_urls_for_authenticated_user()
         )
         .await?;
     assert_eq!(resp.status(), StatusCode::OK);
-    let json: serde_json::Value =
+    let plans_json: Value =
         serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1024 * 64).await?)?;
-    assert_eq!(json.get("configured").and_then(|v| v.as_bool()), Some(true));
-    let plans = json
+    assert_eq!(
+        plans_json.get("configured").and_then(Value::as_bool),
+        Some(true)
+    );
+    let plans = plans_json
         .get("plans")
-        .and_then(|v| v.as_array())
+        .and_then(Value::as_array)
         .ok_or("missing plans array")?;
     assert_eq!(plans.len(), 3);
+    assert!(
+        plans
+            .iter()
+            .all(|p| p.get("available").and_then(Value::as_bool) == Some(true))
+    );
 
-    let pro_url = plans[0]
+    let checkout_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/billing/checkout")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "plan": "pro_monthly" }).to_string()))?,
+        )
+        .await?;
+    assert_eq!(checkout_resp.status(), StatusCode::OK);
+    let checkout_json: Value =
+        serde_json::from_slice(&axum::body::to_bytes(checkout_resp.into_body(), 1024 * 64).await?)?;
+    let checkout_url = checkout_json
         .get("checkout_url")
-        .and_then(|v| v.as_str())
-        .ok_or("missing pro_monthly checkout_url")?;
-    assert!(pro_url.contains("checkout[custom][plan]=pro_monthly"));
-    assert!(pro_url.contains(&format!("checkout[custom][user_id]={uid}")));
-    assert!(pro_url.contains("checkout[email]="));
+        .and_then(Value::as_str)
+        .ok_or("missing checkout_url")?;
+    assert!(checkout_url.contains("product=prod_pro_monthly"));
+    assert!(checkout_url.contains(&format!("uid={uid}")));
 
     cleanup_billing_user(&pool, uid).await?;
     Ok(())
@@ -185,8 +272,8 @@ async fn webhook_rejects_missing_or_tampered_signature() -> Result<(), Box<dyn s
         .await?;
     assert_eq!(r_unconf.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    let (app, _pool) = build_billing_app(sample_billing_config()).await?;
-    let payload = br#"{"meta":{"event_name":"order_created"},"data":{"id":"1"}}"#;
+    let (app, _pool) = build_billing_app(sample_billing_config(None)).await?;
+    let payload = br#"{"id":"evt_1","eventType":"checkout.completed","object":{"id":"ch_1"}}"#;
 
     let r_missing = app
         .clone()
@@ -204,7 +291,7 @@ async fn webhook_rejects_missing_or_tampered_signature() -> Result<(), Box<dyn s
             Request::builder()
                 .method("POST")
                 .uri("/api/v1/billing/webhook")
-                .header("x-signature", "deadbeef00112233")
+                .header("creem-signature", "deadbeef00112233")
                 .body(Body::from(payload.to_vec()))?,
         )
         .await?;
@@ -213,14 +300,16 @@ async fn webhook_rejects_missing_or_tampered_signature() -> Result<(), Box<dyn s
 }
 
 #[tokio::test]
-async fn webhook_subscription_lifecycle_upgrades_and_downgrades_tier()
+async fn webhook_subscription_lifecycle_upgrades_enables_portal_and_downgrades()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (app, pool) = build_billing_app(sample_billing_config()).await?;
+    let mock_url = spawn_mock_creem_server().await?;
+    let (app, pool) = build_billing_app(sample_billing_config(Some(mock_url))).await?;
     let email = format!("sub-{}@example.com", Uuid::new_v4());
     let (uid, token) = register_test_user(&app, &email).await?;
-    let sub_id = format!("sub-{}", Uuid::new_v4());
+    let sub_id = format!("sub_{}", Uuid::new_v4());
+    let cust_id = format!("cust_{}", Uuid::new_v4());
 
-    let send_webhook = |payload: serde_json::Value| {
+    let send_webhook = |payload: Value| {
         let app = app.clone();
         async move {
             let bytes = payload.to_string().into_bytes();
@@ -231,7 +320,7 @@ async fn webhook_subscription_lifecycle_upgrades_and_downgrades_tier()
                         .method("POST")
                         .uri("/api/v1/billing/webhook")
                         .header("content-type", "application/json")
-                        .header("x-signature", sig)
+                        .header("creem-signature", sig)
                         .body(Body::from(bytes))?,
                 )
                 .await
@@ -240,29 +329,21 @@ async fn webhook_subscription_lifecycle_upgrades_and_downgrades_tier()
         }
     };
 
-    // 1. subscription_created -> upgrades user to Pro + stores portal URL.
-    let created = send_webhook(serde_json::json!({
-        "meta": {
-            "event_name": "subscription_created",
-            "custom_data": { "user_id": uid.to_string(), "plan": "pro_monthly" }
-        },
-        "data": {
+    // 1. subscription.active -> upgrades user to Pro + stores Creem customer_id for portal.
+    let active = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "subscription.active",
+        "object": {
             "id": sub_id,
-            "attributes": {
-                "customer_id": 4242,
-                "variant_id": 101,
-                "user_email": email,
-                "status": "active",
-                "renews_at": "2027-01-31T00:00:00Z",
-                "updated_at": "2026-12-31T03:00:00Z",
-                "urls": {
-                    "customer_portal": "https://natalis.lemonsqueezy.com/billing?token=abc"
-                }
-            }
+            "status": "active",
+            "customer": { "id": cust_id, "email": email },
+            "product": { "id": "prod_pro_monthly" },
+            "current_period_end_date": "2027-01-31T00:00:00.000Z",
+            "metadata": { "user_id": uid.to_string(), "plan": "pro_monthly" }
         }
     }))
     .await?;
-    assert_eq!(created.status(), StatusCode::OK);
+    assert_eq!(active.status(), StatusCode::OK);
 
     let me_resp = app
         .clone()
@@ -275,81 +356,94 @@ async fn webhook_subscription_lifecycle_upgrades_and_downgrades_tier()
         )
         .await?;
     assert_eq!(me_resp.status(), StatusCode::OK);
-    let me_json: serde_json::Value =
+    let me_json: Value =
         serde_json::from_slice(&axum::body::to_bytes(me_resp.into_body(), 1024 * 64).await?)?;
     assert_eq!(
-        me_json.pointer("/user/tier").and_then(|v| v.as_str()),
+        me_json.pointer("/user/tier").and_then(Value::as_str),
         Some("pro")
     );
+
+    let portal_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/billing/portal")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(portal_resp.status(), StatusCode::OK);
+    let portal_json: Value =
+        serde_json::from_slice(&axum::body::to_bytes(portal_resp.into_body(), 1024 * 64).await?)?;
     assert_eq!(
-        me_json
-            .pointer("/subscription/customer_portal_url")
-            .and_then(|v| v.as_str()),
-        Some("https://natalis.lemonsqueezy.com/billing?token=abc")
+        portal_json
+            .get("customer_portal_url")
+            .and_then(Value::as_str),
+        Some(format!("https://creem.io/portal/{cust_id}").as_str())
     );
 
-    // 2. subscription_cancelled -> remains Pro during remaining paid period.
-    let cancelled = send_webhook(serde_json::json!({
-        "meta": {
-            "event_name": "subscription_cancelled",
-            "custom_data": { "user_id": uid.to_string(), "plan": "pro_monthly" }
-        },
-        "data": {
+    // 2. subscription.scheduled_cancel -> remains Pro until period end.
+    let sched_cancel = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "subscription.scheduled_cancel",
+        "object": {
             "id": sub_id,
-            "attributes": {
-                "customer_id": 4242,
-                "variant_id": 101,
-                "status": "cancelled",
-                "ends_at": "2027-01-31T00:00:00Z",
-                "updated_at": "2026-12-31T04:00:00Z"
-            }
+            "status": "active",
+            "cancel_at_period_end": true,
+            "customer": { "id": cust_id, "email": email },
+            "product": { "id": "prod_pro_monthly" },
+            "current_period_end_date": "2027-01-31T00:00:00.000Z",
+            "metadata": { "user_id": uid.to_string(), "plan": "pro_monthly" }
         }
     }))
     .await?;
-    assert_eq!(cancelled.status(), StatusCode::OK);
+    assert_eq!(sched_cancel.status(), StatusCode::OK);
+    let row_after_sched: (String, String) = sqlx::query_as(
+        "SELECT u.tier, s.status FROM users u JOIN subscriptions s ON s.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(uid)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        row_after_sched,
+        ("pro".to_string(), "cancelled".to_string())
+    );
+
+    // 3. subscription.canceled -> downgrades cleanly back to Free.
+    let canceled = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "subscription.canceled",
+        "object": {
+            "id": sub_id,
+            "status": "canceled",
+            "customer": { "id": cust_id, "email": email },
+            "product": { "id": "prod_pro_monthly" },
+            "metadata": { "user_id": uid.to_string(), "plan": "pro_monthly" }
+        }
+    }))
+    .await?;
+    assert_eq!(canceled.status(), StatusCode::OK);
     let tier_after_cancel: (String,) = sqlx::query_as("SELECT tier FROM users WHERE id = $1")
         .bind(uid)
         .fetch_one(&pool)
         .await?;
-    assert_eq!(tier_after_cancel.0, "pro");
-
-    // 3. subscription_expired -> downgrades cleanly back to Free.
-    let expired = send_webhook(serde_json::json!({
-        "meta": {
-            "event_name": "subscription_expired",
-            "custom_data": { "user_id": uid.to_string(), "plan": "pro_monthly" }
-        },
-        "data": {
-            "id": sub_id,
-            "attributes": {
-                "customer_id": 4242,
-                "variant_id": 101,
-                "status": "expired",
-                "updated_at": "2027-01-31T00:05:00Z"
-            }
-        }
-    }))
-    .await?;
-    assert_eq!(expired.status(), StatusCode::OK);
-    let tier_after_expire: (String,) = sqlx::query_as("SELECT tier FROM users WHERE id = $1")
-        .bind(uid)
-        .fetch_one(&pool)
-        .await?;
-    assert_eq!(tier_after_expire.0, "free");
+    assert_eq!(tier_after_cancel.0, "free");
 
     cleanup_billing_user(&pool, uid).await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn webhook_chart_pass_order_credits_idempotently_and_handles_refund()
+async fn webhook_chart_pass_credits_idempotently_and_handles_refund()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (app, pool) = build_billing_app(sample_billing_config()).await?;
+    let (app, pool) = build_billing_app(sample_billing_config(None)).await?;
     let email = format!("pass-{}@example.com", Uuid::new_v4());
     let (uid, _token) = register_test_user(&app, &email).await?;
-    let order_id = format!("ord-{}", Uuid::new_v4());
+    let order_id = format!("ord_{}", Uuid::new_v4());
+    let cust_id = format!("cust_{}", Uuid::new_v4());
 
-    let send_webhook = |payload: serde_json::Value| {
+    let send_webhook = |payload: Value| {
         let app = app.clone();
         async move {
             let bytes = payload.to_string().into_bytes();
@@ -360,43 +454,49 @@ async fn webhook_chart_pass_order_credits_idempotently_and_handles_refund()
                         .method("POST")
                         .uri("/api/v1/billing/webhook")
                         .header("content-type", "application/json")
-                        .header("x-signature", sig)
+                        .header("creem-signature", sig)
                         .body(Body::from(bytes))?,
                 )
                 .await
                 .unwrap_or_else(|never| match never {});
-            let json: serde_json::Value =
+            let json: Value =
                 serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1024 * 64).await?)?;
             Ok::<_, Box<dyn std::error::Error>>(json)
         }
     };
 
-    let order_payload = serde_json::json!({
-        "meta": {
-            "event_name": "order_created",
-            "custom_data": { "user_id": uid.to_string(), "plan": "chart_pass" }
-        },
-        "data": {
-            "id": order_id,
-            "attributes": {
-                "user_email": email,
-                "status": "paid",
-                "first_order_item": { "variant_id": 103 }
-            }
+    let first = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "checkout.completed",
+        "object": {
+            "id": format!("ch_{}", Uuid::new_v4()),
+            "status": "completed",
+            "product": "prod_chart_pass",
+            "order": { "id": order_id, "status": "paid", "type": "one_time" },
+            "customer": { "id": cust_id, "email": email },
+            "metadata": { "user_id": uid.to_string(), "plan": "chart_pass" }
         }
-    });
+    }))
+    .await?;
+    assert_eq!(first.get("applied").and_then(Value::as_bool), Some(true));
+    assert_eq!(first.get("duplicate").and_then(Value::as_bool), Some(false));
 
-    let first = send_webhook(order_payload.clone()).await?;
-    assert_eq!(first.get("applied").and_then(|v| v.as_bool()), Some(true));
-    assert_eq!(
-        first.get("duplicate").and_then(|v| v.as_bool()),
-        Some(false)
-    );
-
-    // Duplicate retry must be ignored (no double-credit).
-    let retry = send_webhook(order_payload).await?;
-    assert_eq!(retry.get("applied").and_then(|v| v.as_bool()), Some(false));
-    assert_eq!(retry.get("duplicate").and_then(|v| v.as_bool()), Some(true));
+    // Duplicate retry with a different event ID must still be ignored by order ID.
+    let retry = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "checkout.completed",
+        "object": {
+            "id": format!("ch_{}", Uuid::new_v4()),
+            "status": "completed",
+            "product": "prod_chart_pass",
+            "order": { "id": order_id, "status": "paid", "type": "one_time" },
+            "customer": { "id": cust_id, "email": email },
+            "metadata": { "user_id": uid.to_string(), "plan": "chart_pass" }
+        }
+    }))
+    .await?;
+    assert_eq!(retry.get("applied").and_then(Value::as_bool), Some(false));
+    assert_eq!(retry.get("duplicate").and_then(Value::as_bool), Some(true));
 
     let credits: (i32, i32) =
         sqlx::query_as("SELECT report_credits, ask_credits FROM users WHERE id = $1")
@@ -406,23 +506,19 @@ async fn webhook_chart_pass_order_credits_idempotently_and_handles_refund()
     assert_eq!(credits.0, CHART_PASS_REPORT_CREDITS);
     assert_eq!(credits.1, CHART_PASS_ASK_CREDITS);
 
-    // Refund revokes credits safely back to 0.
-    let refund = send_webhook(serde_json::json!({
-        "meta": {
-            "event_name": "order_refunded",
-            "custom_data": { "user_id": uid.to_string(), "plan": "chart_pass" }
-        },
-        "data": {
-            "id": order_id,
-            "attributes": {
-                "user_email": email,
-                "status": "refunded",
-                "first_order_item": { "variant_id": 103 }
-            }
+    // One-time Chart Pass refund revokes credits safely back to 0.
+    let refund = send_webhook(json!({
+        "id": format!("evt_{}", Uuid::new_v4()),
+        "eventType": "refund.created",
+        "object": {
+            "id": format!("ref_{}", Uuid::new_v4()),
+            "order": { "id": order_id, "type": "one_time" },
+            "customer": { "id": cust_id, "email": email },
+            "status": "succeeded"
         }
     }))
     .await?;
-    assert_eq!(refund.get("applied").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(refund.get("applied").and_then(Value::as_bool), Some(true));
 
     let after_refund: (i32, i32) =
         sqlx::query_as("SELECT report_credits, ask_credits FROM users WHERE id = $1")
