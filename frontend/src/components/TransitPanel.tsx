@@ -36,7 +36,7 @@ interface TransitPanelProps {
 const DEFAULT_TRANSIT_SECTIONS: SectionDescriptor[] = [
   { index: 1, id: 'outer_transits', title: 'Major Outer-Planet Transits & Themes' },
   { index: 2, id: 'personal_transits', title: 'Personal & Luminary Triggers' },
-  { index: 3, id: 'transit_synthesis', title: 'Peak Intensity Windows & Unfiltered Forecast' },
+  { index: 3, id: 'transit_synthesis', title: 'Peak Intensity Windows & Transit Synthesis' },
 ];
 
 function nowLocalParts(): { date: string; time: string; tz: string } {
@@ -378,7 +378,7 @@ export function TransitPanel({
 
           <div className="interp-header" style={{ marginTop: '1.1rem' }}>
             <div>
-              <h4>AI Transit Reading (3 Sections · Unfiltered)</h4>
+              <h4>AI Transit Reading (3 Sections · Chart-Grounded)</h4>
               <p className="muted">
                 Streams outer transits, personal triggers, and peak-window synthesis from the
                 Natalis AI interpreter.

@@ -95,7 +95,7 @@ const DEFAULT_SYNASTRY_SECTIONS: SectionDescriptor[] = [
   { index: 1, id: 'core_chemistry', title: 'Core Attraction, Emotional Bond & Double-Whammies' },
   { index: 2, id: 'house_overlays', title: 'Mutual House Overlays & Relational Roles' },
   { index: 3, id: 'friction_karmic', title: 'Power Struggles, Friction & Karmic Ties' },
-  { index: 4, id: 'synastry_synthesis', title: 'Unfiltered Relationship Verdict & Longevity' },
+  { index: 4, id: 'synastry_synthesis', title: 'Relationship Synthesis & Long-Term Dynamics' },
 ];
 
 function prettyPoint(p: string): string {
@@ -754,10 +754,10 @@ export function SynastryPanel({
 
           <div className="interp-header" style={{ marginTop: '1.1rem' }}>
             <div>
-              <h4>AI Synastry Reading (4 Sections · Unfiltered)</h4>
+              <h4>AI Synastry Reading (4 Sections · Chart-Grounded)</h4>
               <p className="muted">
                 Streams attraction chemistry, mutual house overlays, power struggles/karmic ties,
-                and unfiltered relationship synthesis from the Natalis AI interpreter.
+                and chart-grounded relationship synthesis from the Natalis AI interpreter.
               </p>
             </div>
             <div className="interp-actions no-print">

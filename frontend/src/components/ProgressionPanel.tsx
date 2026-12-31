@@ -36,7 +36,7 @@ interface ProgressionPanelProps {
 const DEFAULT_PROGRESSION_SECTIONS: SectionDescriptor[] = [
   { index: 1, id: 'progressed_luminary_angles', title: 'Progressed Lunation Phase, Sun, Moon & Angles' },
   { index: 2, id: 'progressed_planets_shifts', title: 'Sign Ingreses, Station Reversals & House Evolution' },
-  { index: 3, id: 'progressed_aspects_forecast', title: 'Progressed Aspects & Unfiltered Life-Chapter Synthesis' },
+  { index: 3, id: 'progressed_aspects_forecast', title: 'Progressed Aspects & Life-Chapter Synthesis' },
 ];
 
 function nowLocalParts(): { date: string; time: string; tz: string } {
@@ -437,7 +437,7 @@ export function ProgressionPanel({
 
           <div className="interp-header" style={{ marginTop: '1.1rem' }}>
             <div>
-              <h4>AI Secondary Progressions Reading (3 Sections · Unfiltered)</h4>
+              <h4>AI Secondary Progressions Reading (3 Sections · Chart-Grounded)</h4>
               <p className="muted">
                 Streams Progressed Lunation Phase, sign/station shifts, and life-chapter synthesis
                 from the Natalis AI interpreter.

@@ -136,7 +136,8 @@ export function PricingPage({
         <h2 id="pricing-page-heading">Simple, Transparent Pricing</h2>
         <p className="muted">
           Natalis is a 100% automated digital web SaaS (Swiss Ephemeris DE441 + Cloud AI) with
-          instant online access and zero live human consultations. Questions? Email{' '}
+          instant online access, for educational, self-reflection, and entertainment purposes only
+          &mdash; zero live human consultations. Questions? Email{' '}
           <a href={`mailto:${LEGAL_SUPPORT_EMAIL}`}>{LEGAL_SUPPORT_EMAIL}</a>.
         </p>
       </header>

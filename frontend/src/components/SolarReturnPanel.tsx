@@ -41,7 +41,7 @@ interface SolarReturnPanelProps {
 const DEFAULT_SR_SECTIONS: SectionDescriptor[] = [
   { index: 1, id: 'sr_angles_sun', title: 'Annual Theme: SR Ascendant, Sun House, Moon & Ruler' },
   { index: 2, id: 'sr_placements_houses', title: 'Solar Return Planetary Houses & Internal Aspects' },
-  { index: 3, id: 'sr_aspects_year_forecast', title: 'SR-to-Natal Triggers & Unfiltered Year Forecast' },
+  { index: 3, id: 'sr_aspects_year_forecast', title: 'SR-to-Natal Triggers & Year-Ahead Synthesis' },
 ];
 
 function prettyPoint(p: string): string {
@@ -546,10 +546,10 @@ export function SolarReturnPanel({
 
           <div className="interp-header" style={{ marginTop: '1.1rem' }}>
             <div>
-              <h4>AI Solar Return Reading (3 Sections · Unfiltered)</h4>
+              <h4>AI Solar Return Reading (3 Sections · Chart-Grounded)</h4>
               <p className="muted">
                 Streams annual theme (SR Ascendant &amp; Sun house), angular placements, and
-                unfiltered year-ahead forecast from the Natalis AI interpreter.
+                chart-grounded year-ahead synthesis from the Natalis AI interpreter.
               </p>
             </div>
             <div className="interp-actions no-print">

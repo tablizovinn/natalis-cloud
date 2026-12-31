@@ -180,7 +180,7 @@ export const LEGAL_ROUTES: readonly LegalRouteConfig[] = [
         ],
       },
       {
-        heading: '2. Direct & Unfiltered Tone',
+        heading: '2. Candid Interpretive Style',
         paragraphs: [
           'AI readings on Natalis may explore challenging psychological themes, relationship friction, or traditional astrological concepts candidly. If you are experiencing distress or a mental health crisis, please reach out to local emergency services or a qualified mental health professional.',
         ],

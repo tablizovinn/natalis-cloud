@@ -92,7 +92,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
     element: 'Water',
     modality: 'Fixed',
     archetype: 'The Investigator',
-    sun: 'Depth, resilience, and a drive for unfiltered truth define your core character. You prefer meaningful transformation and real trust over surface-level interactions.',
+    sun: 'Depth, resilience, and a drive for emotional honesty define your core character. You prefer meaningful transformation and real trust over surface-level interactions.',
     moon: 'Your feelings run deep, private, and intensely loyal once trust is earned. Solitude, honesty, and getting to the real root of an issue help you release heavy moods.',
     rising: 'People sense quiet intensity, focus, and sharp perception the moment they meet you. You often keep cards close to your chest while reading unspoken dynamics clearly.',
   },

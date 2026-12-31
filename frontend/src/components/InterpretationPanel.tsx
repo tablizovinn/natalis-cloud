@@ -272,7 +272,7 @@ export function InterpretationPanel({
           </span>
           <h3>AI Full Chart Reading</h3>
           <span className="pill pill-subtle">
-            {ctrl.sections.length} Sections · Unfiltered
+            {ctrl.sections.length} Sections · Chart-Grounded
           </span>
           <span className="pill pill-subtle print-only-pill">
             {ctrl.style === 'digest' ? 'Visual Digest' : 'Deep Dive'} ·{' '}
@@ -527,13 +527,13 @@ export function InterpretationPanel({
               Streams detailed cloud AI prose covering all {chart.placements.length} placements,{' '}
               {chart.aspects.length} aspects
               {chart.patterns.length > 0 ? `, and ${chart.patterns.length} geometric patterns` : ''}{' '}
-              with zero censorship or canned fallbacks.
+              grounded directly in your exact computed chart data.
             </p>
           )}
         </div>
       ) : (
         <p className="muted ai-preview-desc">
-          Calculate a natal chart on the left to unlock a live 4-section unfiltered AI reading.
+          Calculate a natal chart on the left to unlock a live 4-section chart-grounded AI reading.
         </p>
       )}
 

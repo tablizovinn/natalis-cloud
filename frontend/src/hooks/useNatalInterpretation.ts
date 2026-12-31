@@ -15,7 +15,7 @@ const DEFAULT_SECTIONS: SectionDescriptor[] = [
   { index: 1, id: 'core_identity', title: 'Core Identity & Angles' },
   { index: 2, id: 'planetary_placements', title: 'All Planetary Placements' },
   { index: 3, id: 'aspect_matrix', title: 'Complete Aspect Matrix' },
-  { index: 4, id: 'patterns_synthesis', title: 'Chart Patterns & Unfiltered Synthesis' },
+  { index: 4, id: 'patterns_synthesis', title: 'Chart Patterns & Master Synthesis' },
 ];
 
 export type SectionState = 'idle' | 'streaming' | 'done';

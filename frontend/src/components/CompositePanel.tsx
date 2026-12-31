@@ -97,7 +97,7 @@ const DEFAULT_COMPOSITE_SECTIONS: SectionDescriptor[] = [
   {
     index: 3,
     id: 'composite_aspects_destiny',
-    title: 'Composite Aspect Matrix, Patterns & Unfiltered Verdict',
+    title: 'Composite Aspect Matrix, Patterns & Synthesis',
   },
 ];
 
@@ -614,9 +614,9 @@ export function CompositePanel({
 
           <div className="interp-header" style={{ marginTop: '1.1rem' }}>
             <div>
-              <h4>AI Composite Chart Reading (3 Sections · Unfiltered)</h4>
+              <h4>AI Composite Chart Reading (3 Sections · Chart-Grounded)</h4>
               <p className="muted">
-                Streams shared relationship purpose, composite planetary houses, and unfiltered
+                Streams shared relationship purpose, composite planetary houses, and chart-grounded
                 relationship verdict from the Natalis AI interpreter.
               </p>
             </div>

@@ -276,7 +276,7 @@ function buildNatalChips(chart: NatalChart): AskSuggestionChip[] {
     chips.push({
       id: 'natal-shadow',
       label: 'Core Shadow Traits',
-      question: `Give me an unfiltered assessment of the sharpest shadow traits and blind spots shown in this chart data.`,
+      question: `Give me a candid assessment of the key growth edges and blind spots shown in this chart data.`,
     });
   }
 
@@ -426,7 +426,7 @@ function buildSolarReturnChips(sr: SolarReturnChart): AskSuggestionChip[] {
   chips.push({
     id: 'sr-verdict',
     label: `${sr.return_year} Pressure Points`,
-    question: `Give me an unfiltered forecast of the biggest breakthroughs and friction points in Solar Return ${sr.return_year}.`,
+    question: `Give me a candid overview of the biggest growth themes and friction points in Solar Return ${sr.return_year}.`,
   });
   return chips.slice(0, 4);
 }

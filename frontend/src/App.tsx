@@ -1583,6 +1583,11 @@ export function App() {
           under <strong>CC-BY 4.0</strong>. Guest charts stay in your browser; signed-in accounts
           sync saved charts securely to your private Cloud Vault.
         </p>
+        <p className="muted">
+          For educational, self-reflection, and entertainment purposes only &mdash; not medical,
+          legal, psychological, or financial advice. 100% automated digital software; no live human
+          readings.
+        </p>
       </footer>
 
       <AuthModal
