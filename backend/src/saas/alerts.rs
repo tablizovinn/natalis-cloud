@@ -34,8 +34,8 @@ impl Default for AlertsConfig {
         Self {
             resend_api_key: None,
             resend_api_url: "https://api.resend.com/emails".to_string(),
-            email_from: "Natalis <alerts@natalis.app>".to_string(),
-            app_url: "https://natalis.app".to_string(),
+            email_from: "Natalis <alerts@natalischart.com>".to_string(),
+            app_url: "https://natalischart.com".to_string(),
             cron_enabled: false,
         }
     }

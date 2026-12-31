@@ -112,7 +112,7 @@ export function buildNatalShareCardData(chart: NatalChart): NatalShareCardData {
       { label: 'Water', count: chart.synthesis.elements.water_planets, color: '#a78bfa' },
     ],
     patterns: chart.patterns.slice(0, 2).map(formatPatternLabel),
-    watermark: 'natalis.app · Swiss Ephemeris DE441',
+    watermark: 'natalischart.com · Swiss Ephemeris DE441',
   };
 }
 
@@ -143,7 +143,7 @@ export function buildSynastryShareCardData(synastry: SynastryChart): SynastrySha
         (asp) =>
           `${POINT_GLYPHS[asp.point_a]} ${prettyWord(asp.point_a)} ${ASPECT_GLYPHS[asp.aspect]} ${POINT_GLYPHS[asp.point_b]} ${prettyWord(asp.point_b)} · ${asp.orb.toFixed(2)}°`,
       ),
-    watermark: 'natalis.app · Synastry Engine',
+    watermark: 'natalischart.com · Synastry Engine',
   };
 }
 

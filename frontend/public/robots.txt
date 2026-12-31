@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://natalis.app/sitemap.xml
+Sitemap: https://natalischart.com/sitemap.xml
