@@ -4,11 +4,14 @@
 //! Free/Pro/Chart-Pass quota enforcement (Phase 2A), and Dodo Payments billing (Phase 3).
 
 pub mod alerts;
+pub mod analytics;
 pub mod auth;
 pub mod billing;
 pub mod oauth;
 pub mod store;
 pub mod turnstile;
+
+pub use analytics::{is_allowed_client_event, parse_admin_emails, record_daily_event};
 
 pub use alerts::{
     AlertError, AlertsConfig, DueAlertTarget, RenderedDigest, TransitAlertPref,

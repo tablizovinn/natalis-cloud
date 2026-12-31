@@ -13,6 +13,7 @@ use crate::api::{ApiError, AppState, extract_client_ip};
 use crate::interpreter::AiTier;
 use crate::interpreter::prompts::{ReadingStyle, SectionPrompt};
 use crate::saas::alerts::{AlertsConfig, send_verification_code_email};
+use crate::saas::analytics::record_daily_event;
 use crate::saas::auth::{
     AuthError, AuthService, OAUTH_STATE_COOKIE_NAME, canonicalize_email, extract_cookie_value,
     extract_token_from_headers, generate_verification_code, hash_password, hash_verification_code,
@@ -58,9 +59,22 @@ pub struct AuthRuntime {
     pub google_oauth: GoogleOAuthConfig,
     pub email_verification_required: bool,
     pub allow_password_signup: bool,
+    pub admin_emails: Vec<String>,
+    pub robots_noindex: bool,
     pub alerts: AlertsConfig,
     pub trust_proxy_headers: bool,
     pub http: reqwest::Client,
+}
+
+impl AuthRuntime {
+    #[must_use]
+    pub fn is_admin_user(&self, user: &UserRecord) -> bool {
+        user.email_verified
+            && self
+                .admin_emails
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(&user.email))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -120,6 +134,7 @@ pub struct MeResponse {
     pub limits: TierLimits,
     pub vault_count: i64,
     pub subscription: Option<SubscriptionSummary>,
+    pub is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,6 +255,7 @@ pub async fn register_handler(
     )
     .await
     .map_err(map_saas_error)?;
+    record_daily_event(&state.pool, "auth:signup_email").await;
 
     if !user.email_verified {
         let code = generate_verification_code();
@@ -604,6 +620,7 @@ pub async fn google_oauth_callback_handler(
             return redirect_with_clear("/?auth_error=google_oauth_failed");
         }
     };
+    record_daily_event(&state.pool, "auth:login_google").await;
 
     let Ok(token) = auth_rt.auth.issue_token(user.id, &user.email) else {
         return redirect_with_clear("/?auth_error=google_oauth_failed");
@@ -635,12 +652,14 @@ pub async fn me_handler(
         .map_err(map_saas_error)?;
     let limits = TierLimits::for_tier(&user.tier);
 
+    let is_admin = auth_rt.is_admin_user(&user);
     Ok(Json(MeResponse {
         user: user.to_public(),
         usage,
         limits,
         vault_count,
         subscription,
+        is_admin,
     }))
 }
 
@@ -790,6 +809,12 @@ pub async fn serve_reading_with_saas(
     if let Err(err) = record_reading_usage(&state.pool, user.id, &period, decision).await {
         warn!("failed to record reading usage: {err}");
     }
+    let analytics_key = if decision.tier_to_route == AiTier::Pro {
+        "ai:reading_pro"
+    } else {
+        "ai:reading_free"
+    };
+    record_daily_event(&state.pool, analytics_key).await;
 
     let pool_clone = state.pool.clone();
     let model_clone = chosen_model;
@@ -864,10 +889,11 @@ pub async fn commit_ask_usage(
     state: &AppState,
     pending: Option<(Uuid, String, crate::saas::AiAccessDecision)>,
 ) {
-    if let Some((user_id, period, decision)) = pending
-        && let Err(err) = record_ask_usage(&state.pool, user_id, &period, decision).await
-    {
-        warn!("failed to record ask usage: {err}");
+    if let Some((user_id, period, decision)) = pending {
+        if let Err(err) = record_ask_usage(&state.pool, user_id, &period, decision).await {
+            warn!("failed to record ask usage: {err}");
+        }
+        record_daily_event(&state.pool, "ai:ask").await;
     }
 }
 

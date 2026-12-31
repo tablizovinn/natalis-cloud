@@ -186,12 +186,18 @@ async fn run() -> Result<(), String> {
     let default_allow_password_signup = !google_oauth.is_enabled() || alerts.is_email_configured();
     let allow_password_signup =
         parse_optional_bool_env("ALLOW_PASSWORD_SIGNUP", default_allow_password_signup)?;
+    let admin_emails = non_empty_env("ADMIN_EMAILS")
+        .map(|raw| natalis::saas::parse_admin_emails(&raw))
+        .unwrap_or_default();
+    let robots_noindex = parse_optional_bool_env("ROBOTS_NOINDEX", false)?;
     info!(
         trust_proxy_headers,
         turnstile_enabled = turnstile.is_enabled(),
         google_oauth_enabled = google_oauth.is_enabled(),
         email_verification_required,
         allow_password_signup,
+        admin_count = admin_emails.len(),
+        robots_noindex,
         "initialized edge hardening & anti-abuse config"
     );
 
@@ -209,6 +215,8 @@ async fn run() -> Result<(), String> {
             google_oauth,
             email_verification_required,
             allow_password_signup,
+            admin_emails,
+            robots_noindex,
             ..Default::default()
         },
     );

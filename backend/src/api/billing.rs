@@ -8,6 +8,7 @@
 
 use crate::api::saas::{AuthRuntime, require_user, resolve_optional_user};
 use crate::api::{ApiError, AppState};
+use crate::saas::analytics::record_daily_event;
 use crate::saas::billing::{
     BillingConfig, BillingError, BillingPlanInfo, SubscriptionSummary, build_plans_catalog,
     create_dodo_checkout_session, create_dodo_portal_session, get_latest_subscription,
@@ -108,6 +109,7 @@ pub async fn billing_checkout_handler(
         create_dodo_checkout_session(&billing_rt.http, &billing_rt.config, &user, &payload.plan)
             .await
             .map_err(map_billing_error)?;
+    record_daily_event(&state.pool, "billing:checkout_started").await;
 
     Ok(Json(CheckoutResponse { checkout_url }))
 }
@@ -187,6 +189,14 @@ pub async fn dodo_webhook_handler(
     let outcome = process_dodo_webhook(&state.pool, &billing_rt.config, webhook_id, &body)
         .await
         .map_err(map_billing_error)?;
+
+    if outcome.applied && !outcome.duplicate {
+        if outcome.detail == "subscription_synced:active" {
+            record_daily_event(&state.pool, "billing:pro_activated").await;
+        } else if outcome.detail == "chart_pass_credits_granted" {
+            record_daily_event(&state.pool, "billing:chart_pass_granted").await;
+        }
+    }
 
     info!(
         event = %outcome.event_name,

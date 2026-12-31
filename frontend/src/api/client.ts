@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {
+  AdminBillingEventsResponse,
+  AdminOverviewResponse,
+  AdminUserAction,
+  AdminUsersResponse,
   ApiErrorBody,
   AuthConfigResponse,
   AuthResponse,
@@ -647,4 +651,75 @@ async function streamSsePost(
   if (remaining.length > 0) {
     dispatchBlock(remaining);
   }
+}
+
+export function recordAnalyticsEvent(event: 'page:pricing'): void {
+  void fetch(`${API_BASE}/api/v1/analytics/event`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event }),
+  }).catch(() => {
+    // Non-fatal anonymous counter.
+  });
+}
+
+export async function fetchAdminOverview(signal?: AbortSignal): Promise<AdminOverviewResponse> {
+  const resp = await fetch(`${API_BASE}/api/v1/admin/overview`, {
+    method: 'GET',
+    credentials: 'include',
+    signal,
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as AdminOverviewResponse;
+}
+
+export async function fetchAdminUsers(
+  q: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<AdminUsersResponse> {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  const resp = await fetch(`${API_BASE}/api/v1/admin/users?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'include',
+    signal,
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as AdminUsersResponse;
+}
+
+export async function runAdminUserAction(
+  userId: string,
+  action: AdminUserAction,
+): Promise<{ ok: boolean; action: string; detail: string }> {
+  const resp = await fetch(`${API_BASE}/api/v1/admin/users/${encodeURIComponent(userId)}/action`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as { ok: boolean; action: string; detail: string };
+}
+
+export async function fetchAdminBillingEvents(
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<AdminBillingEventsResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  const resp = await fetch(`${API_BASE}/api/v1/admin/billing-events?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'include',
+    signal,
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as AdminBillingEventsResponse;
 }

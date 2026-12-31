@@ -10,6 +10,7 @@ import {
   computeTransitChart,
   fetchHealth,
   fetchMe,
+  recordAnalyticsEvent,
 } from './api/client';
 import { AuthModal } from './components/AuthModal';
 import { BalanceSummaryCard, TopAspectsCard } from './components/BentoRightPanels';
@@ -58,6 +59,7 @@ import {
 } from './utils/legalRoutes';
 import { LegalPage } from './components/LegalPage';
 import { PricingPage } from './components/PricingPage';
+import { AdminDashboard } from './components/AdminDashboard';
 import {
   BigThreeCard,
   HomeShowcaseSection,
@@ -163,6 +165,10 @@ function isPricingPath(pathname: string): boolean {
   return pathname.replace(/\/+$/, '') === '/pricing';
 }
 
+function isAdminPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, '') === '/admin';
+}
+
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [account, setAccount] = useState<MeResponse | null>(null);
@@ -188,6 +194,9 @@ export function App() {
   const [legalRoute, setLegalRoute] = useState<LegalRouteConfig | null>(initialLegalRoute);
   const [pricingRoute, setPricingRoute] = useState<boolean>(
     () => typeof window !== 'undefined' && isPricingPath(window.location.pathname),
+  );
+  const [adminRoute, setAdminRoute] = useState<boolean>(
+    () => typeof window !== 'undefined' && isAdminPath(window.location.pathname),
   );
   const initialNow = useMemo(() => nowLocalParts(), []);
   const [activeSection, setActiveSection] = useState<SectionTab>('chart');
@@ -429,24 +438,31 @@ export function App() {
   useEffect(() => {
     if (legalRoute) {
       applyLegalDocumentMeta(legalRoute);
+    } else if (adminRoute) {
+      document.title = 'Admin Console — NatalisChart';
     } else if (pricingRoute) {
       applyDocumentMeta(
         'Pricing — NatalisChart',
         'Transparent pricing for NatalisChart (natalischart.com): Free Swiss Ephemeris birth chart calculator, Natalis Pro ($9.99/mo or $79/yr), and $4.99 One-Time Chart Pass.',
         '/pricing',
       );
+      recordAnalyticsEvent('page:pricing');
     } else {
       applySeoDocumentMeta(seoRoute);
     }
-  }, [seoRoute, legalRoute, pricingRoute]);
+  }, [seoRoute, legalRoute, pricingRoute, adminRoute]);
 
   useEffect(() => {
     const onPopState = () => {
-      const nextPricing = isPricingPath(window.location.pathname);
-      const nextLegal = nextPricing ? null : matchLegalRoute(window.location.pathname);
+      const nextAdmin = isAdminPath(window.location.pathname);
+      const nextPricing = !nextAdmin && isPricingPath(window.location.pathname);
+      const nextLegal =
+        nextAdmin || nextPricing ? null : matchLegalRoute(window.location.pathname);
+      setAdminRoute(nextAdmin);
       setPricingRoute(nextPricing);
       setLegalRoute(nextLegal);
-      const next = nextPricing || nextLegal ? null : matchSeoRoute(window.location.pathname);
+      const next =
+        nextAdmin || nextPricing || nextLegal ? null : matchSeoRoute(window.location.pathname);
       setSeoRoute(next);
       if (next) {
         setActiveEngine(next.engine);
@@ -459,16 +475,18 @@ export function App() {
 
   const navigateSeoRoute = useCallback((path: string) => {
     window.history.pushState({}, '', path);
-    const nextPricing = isPricingPath(path);
-    const nextLegal = nextPricing ? null : matchLegalRoute(path);
+    const nextAdmin = isAdminPath(path);
+    const nextPricing = !nextAdmin && isPricingPath(path);
+    const nextLegal = nextAdmin || nextPricing ? null : matchLegalRoute(path);
+    setAdminRoute(nextAdmin);
     setPricingRoute(nextPricing);
     setLegalRoute(nextLegal);
-    const next = nextPricing || nextLegal ? null : matchSeoRoute(path);
+    const next = nextAdmin || nextPricing || nextLegal ? null : matchSeoRoute(path);
     setSeoRoute(next);
     if (next) {
       setActiveEngine(next.engine);
       setActiveSection('chart');
-    } else if (!nextLegal && !nextPricing) {
+    } else if (!nextLegal && !nextPricing && !nextAdmin) {
       setActiveEngine('natal');
       setActiveSection('chart');
     }
@@ -735,7 +753,7 @@ export function App() {
           className="brand"
           style={{ cursor: 'pointer' }}
           onClick={() => {
-            if (pricingRoute || legalRoute) {
+            if (pricingRoute || legalRoute || adminRoute) {
               navigateSeoRoute('/');
             } else {
               setActiveSection('chart');
@@ -754,7 +772,7 @@ export function App() {
         <nav className="top-nav no-print" role="tablist" aria-label="Chart sections">
           {SECTION_TABS.map((tab) => {
             const disabled = !chart && tab.id !== 'chart';
-            const isActive = !pricingRoute && !legalRoute && activeSection === tab.id;
+            const isActive = !pricingRoute && !legalRoute && !adminRoute && activeSection === tab.id;
             return (
               <button
                 key={tab.id}
@@ -764,9 +782,10 @@ export function App() {
                 disabled={disabled}
                 className={isActive ? 'top-nav-tab top-nav-tab-active' : 'top-nav-tab'}
                 onClick={() => {
-                  if (pricingRoute || legalRoute) {
+                  if (pricingRoute || legalRoute || adminRoute) {
                     window.history.pushState({}, '', '/');
                     setPricingRoute(false);
+                    setAdminRoute(false);
                     setLegalRoute(null);
                     setSeoRoute(null);
                   }
@@ -783,6 +802,23 @@ export function App() {
         </nav>
 
         <div className="header-right-controls">
+          {account?.is_admin && (
+            <a
+              href="/admin"
+              className={
+                adminRoute
+                  ? 'btn-chip btn-chip-active no-print pricing-nav-link'
+                  : 'btn-chip no-print pricing-nav-link'
+              }
+              onClick={(e) => {
+                e.preventDefault();
+                navigateSeoRoute('/admin');
+              }}
+            >
+              Admin
+            </a>
+          )}
+
           <a
             href="/pricing"
             className={
@@ -828,6 +864,36 @@ export function App() {
       {legalRoute ? (
         <main className="legal-main">
           <LegalPage route={legalRoute} onNavigate={navigateSeoRoute} />
+        </main>
+      ) : adminRoute ? (
+        <main className="legal-main admin-main">
+          {account?.is_admin ? (
+            <AdminDashboard onNavigate={navigateSeoRoute} />
+          ) : (
+            <article className="card legal-page">
+              <h2>Administrator Access Required</h2>
+              <p className="muted">
+                Sign in with an allowlisted founder email address (configured via{' '}
+                <code>ADMIN_EMAILS</code>) to access the NatalisChart Founder Console.
+              </p>
+              <div className="welcome-hero-actions">
+                <button
+                  type="button"
+                  className="btn-gold-solid"
+                  onClick={() => openAuthModal('login')}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className="btn-chip"
+                  onClick={() => navigateSeoRoute('/')}
+                >
+                  &larr; Back to Calculator
+                </button>
+              </div>
+            </article>
+          )}
         </main>
       ) : pricingRoute ? (
         <main className="legal-main pricing-main">

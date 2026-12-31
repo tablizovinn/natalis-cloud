@@ -737,6 +737,7 @@ export interface MeResponse {
   limits: TierLimits;
   vault_count: number;
   subscription?: SubscriptionSummary | null;
+  is_admin?: boolean;
 }
 
 export interface TransitAlertPref {
@@ -798,4 +799,114 @@ export interface AuthConfigResponse {
   google_oauth_enabled: boolean;
   email_verification_required: boolean;
   allow_password_signup: boolean;
+}
+
+export type AdminUserAction =
+  | 'grant_comp_pro'
+  | 'revoke_pro'
+  | 'add_chart_pass'
+  | 'reset_credits'
+  | 'reset_monthly_usage'
+  | 'mark_verified';
+
+export interface AdminOverviewResponse {
+  environment: 'production' | 'staging';
+  period_ym: string;
+  users: {
+    total: number;
+    verified: number;
+    unverified: number;
+    pro_tier: number;
+    free_tier: number;
+    new_today: number;
+    new_7d: number;
+    new_30d: number;
+  };
+  billing: {
+    active_monthly: number;
+    active_yearly: number;
+    comp_pro: number;
+    cancelled_active: number;
+    past_due: number;
+    expired: number;
+    chart_passes_total: number;
+    estimated_mrr_usd: number;
+  };
+  ai: {
+    free_previews_month: number;
+    pro_reports_month: number;
+    ask_messages_month: number;
+    cached_readings_total: number;
+    estimated_ai_cost_usd: number;
+    estimated_net_margin_usd: number;
+  };
+  platform: {
+    saved_charts_total: number;
+    transit_alerts_enabled: number;
+  };
+  funnel_30d: Record<string, number>;
+  daily_series_14d: Array<{
+    day: string;
+    charts: number;
+    ai_calls: number;
+    signups: number;
+    checkouts: number;
+  }>;
+  config: {
+    billing_configured: boolean;
+    billing_environment: string;
+    turnstile_enabled: boolean;
+    google_oauth_enabled: boolean;
+    email_verification_required: boolean;
+    alerts_email_configured: boolean;
+    robots_noindex: boolean;
+  };
+}
+
+export interface AdminUserRow {
+  id: string;
+  email: string;
+  display_name: string;
+  tier: string;
+  email_verified: boolean;
+  report_credits: number;
+  ask_credits: number;
+  free_previews_used: number;
+  pro_reports_used: number;
+  ask_messages_used: number;
+  vault_count: number;
+  sub_provider: string | null;
+  sub_plan: string | null;
+  sub_status: string | null;
+  sub_period_end: string | null;
+  created_at: string;
+}
+
+export interface AdminUsersResponse {
+  period_ym: string;
+  users: AdminUserRow[];
+}
+
+export interface AdminBillingEventRow {
+  event_key: string;
+  provider: string;
+  event_name: string;
+  user_email: string | null;
+  processed_at: string;
+}
+
+export interface AdminSubscriptionRow {
+  id: string;
+  user_email: string;
+  provider: string;
+  external_subscription_id: string;
+  plan: string;
+  status: string;
+  current_period_end: string | null;
+  updated_at: string;
+}
+
+export interface AdminBillingEventsResponse {
+  events: AdminBillingEventRow[];
+  subscriptions: AdminSubscriptionRow[];
 }

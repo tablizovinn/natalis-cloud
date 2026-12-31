@@ -12,11 +12,16 @@
 //! Privacy guarantee (Section 7 #5): request tracing logs only HTTP method, path, status,
 //! and duration—never raw personal birth dates, times, coordinates, or names.
 
+pub mod admin;
 pub mod alerts;
 pub mod billing;
 pub mod rate_limit;
 pub mod saas;
 
+use crate::api::admin::{
+    admin_billing_events_handler, admin_overview_handler, admin_user_action_handler,
+    admin_users_handler, record_client_event_handler,
+};
 use crate::api::alerts::{
     AlertsRuntime, get_transit_alerts_handler, send_test_transit_digest_handler,
     unsubscribe_transit_alerts_handler, update_transit_alerts_handler,
@@ -67,7 +72,10 @@ use crate::interpreter::prompts::{
     build_transit_section_prompts,
 };
 use crate::interpreter::{InterpreterError, LlmInterpreter, QueueSnapshot};
-use crate::saas::{AlertsConfig, AuthService, BillingConfig, GoogleOAuthConfig, TurnstileConfig};
+use crate::saas::{
+    AlertsConfig, AuthService, BillingConfig, GoogleOAuthConfig, TurnstileConfig,
+    record_daily_event,
+};
 use crate::time::{DstDisambiguation, LocalBirthInput, TimeError};
 use axum::extract::{ConnectInfo, Extension, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -130,6 +138,10 @@ pub struct ApiConfig {
     pub email_verification_required: bool,
     /// Allow creating new accounts via email + password (auto-disabled in prod when Google OAuth is active without email verification).
     pub allow_password_signup: bool,
+    /// Lowercase allowlisted emails permitted to access `/api/v1/admin/*`.
+    pub admin_emails: Vec<String>,
+    /// Emit `X-Robots-Tag: noindex, nofollow` across all responses (set `true` on staging).
+    pub robots_noindex: bool,
 }
 
 impl Default for ApiConfig {
@@ -150,6 +162,8 @@ impl Default for ApiConfig {
             google_oauth: GoogleOAuthConfig::default(),
             email_verification_required: false,
             allow_password_signup: true,
+            admin_emails: Vec::new(),
+            robots_noindex: false,
         }
     }
 }
@@ -226,6 +240,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             post(solar_return_chart_handler),
         )
         .route("/api/v1/charts/composite", post(composite_chart_handler))
+        .route("/api/v1/analytics/event", post(record_client_event_handler))
         .route_layer(middleware::from_fn_with_state(
             (api_limiter.clone(), trust_proxy),
             rate_limit_middleware,
@@ -305,6 +320,16 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             "/api/v1/alerts/transits/unsubscribe",
             get(unsubscribe_transit_alerts_handler).post(unsubscribe_transit_alerts_handler),
         )
+        .route("/api/v1/admin/overview", get(admin_overview_handler))
+        .route("/api/v1/admin/users", get(admin_users_handler))
+        .route(
+            "/api/v1/admin/users/{id}/action",
+            post(admin_user_action_handler),
+        )
+        .route(
+            "/api/v1/admin/billing-events",
+            get(admin_billing_events_handler),
+        )
         .route_layer(middleware::from_fn_with_state(
             (api_limiter.clone(), trust_proxy),
             rate_limit_middleware,
@@ -317,6 +342,8 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         google_oauth: config.google_oauth.clone(),
         email_verification_required: config.email_verification_required,
         allow_password_signup: config.allow_password_signup,
+        admin_emails: config.admin_emails.clone(),
+        robots_noindex: config.robots_noindex,
         alerts: config.alerts.clone(),
         trust_proxy_headers: config.trust_proxy_headers,
         http: shared_http.clone(),
@@ -345,6 +372,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         let index_file = dist_dir.join("index.html");
         if dist_dir.is_dir() && index_file.is_file() {
             for spa_path in [
+                "/admin",
                 "/pricing",
                 "/free-birth-chart",
                 "/synastry-calculator",
@@ -368,6 +396,13 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     } else {
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
     };
+
+    if config.robots_noindex {
+        router = router.layer(SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
+        ));
+    }
 
     router
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -787,6 +822,10 @@ async fn natal_chart_handler(
     let request = parse_chart_request(payload)?;
     // Pure CPU calculation takes ~0.5–2 ms; runs cleanly without blocking the DB or LLM.
     let chart = compute_natal_chart(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:natal").await;
+    });
     Ok(Json(chart))
 }
 
@@ -963,6 +1002,10 @@ async fn transit_chart_handler(
 ) -> Result<Json<TransitChart>, ApiError> {
     let request = parse_transit_request(payload)?;
     let chart = compute_transit_chart(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:transits").await;
+    });
     Ok(Json(chart))
 }
 
@@ -1042,6 +1085,10 @@ async fn synastry_chart_handler(
 ) -> Result<Json<SynastryChart>, ApiError> {
     let request = parse_synastry_request(payload)?;
     let chart = compute_synastry(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:synastry").await;
+    });
     Ok(Json(chart))
 }
 
@@ -1102,6 +1149,10 @@ async fn progression_chart_handler(
     let request = parse_progression_request(payload)?;
     let chart =
         compute_secondary_progressions(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:progressions").await;
+    });
     Ok(Json(chart))
 }
 
@@ -1186,6 +1237,10 @@ async fn solar_return_chart_handler(
 ) -> Result<Json<SolarReturnChart>, ApiError> {
     let request = parse_solar_return_request(payload)?;
     let chart = compute_solar_return(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:solar_return").await;
+    });
     Ok(Json(chart))
 }
 
@@ -1233,6 +1288,10 @@ async fn composite_chart_handler(
 ) -> Result<Json<CompositeChart>, ApiError> {
     let request = parse_composite_request(payload)?;
     let chart = compute_composite_chart(&state.ephemeris, &request).map_err(map_chart_error)?;
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        record_daily_event(&pool, "chart:composite").await;
+    });
     Ok(Json(chart))
 }
 
