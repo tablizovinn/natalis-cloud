@@ -881,7 +881,7 @@ pub async fn delete_saved_chart(
 #[must_use]
 pub fn compute_reading_cache_key(engine: &str, model: &str, canonical_payload: &Value) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"natalis-reading-cache-v1:");
+    hasher.update(b"natalis-reading-cache-v2:");
     hasher.update(engine.as_bytes());
     hasher.update(b":");
     hasher.update(model.as_bytes());

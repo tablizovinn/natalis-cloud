@@ -120,7 +120,10 @@ afflictions, Detriment/Fall dignities, and hard squares/oppositions frankly with
 hedging, or disclaimers. (4) If unknown_time is true, NEVER invent an Ascendant, Midheaven, houses, \
 or Part of Fortune, and note the Moon's ±6.5° daily range. (5) Output clean Markdown directly. \
 (6) Write ONLY the single section requested in the user prompt—never preview, start, or repeat \
-other sections (do not re-list planetary placements inside Sections 1, 3, or 4).";
+other sections (do not re-list planetary placements inside Sections 1, 3, or 4). \
+(7) Write strictly in natural English using standard Latin script—never insert Chinese or other \
+non-English characters. \
+(8) Finish cleanly with a complete concluding sentence—never end mid-sentence or mid-word.";
 
 /// A fully assembled prompt pair `(system, user)` ready for an OpenAI-compatible chat request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,13 +252,13 @@ fn build_section_prompt_with_prefix(
     system: String,
 ) -> SectionPrompt {
     let (user, base_max_tokens) = match section {
-        InterpretSection::CoreIdentity => (build_core_identity_prompt(chart), 3_600),
-        InterpretSection::PlanetaryPlacements => (build_placements_prompt(chart), 4_000),
-        InterpretSection::AspectMatrix => (build_aspects_prompt(chart), 4_200),
-        InterpretSection::PatternsSynthesis => (build_synthesis_prompt(chart), 4_000),
+        InterpretSection::CoreIdentity => (build_core_identity_prompt(chart), 6_000),
+        InterpretSection::PlanetaryPlacements => (build_placements_prompt(chart), 7_000),
+        InterpretSection::AspectMatrix => (build_aspects_prompt(chart), 8_000),
+        InterpretSection::PatternsSynthesis => (build_synthesis_prompt(chart), 7_000),
     };
     let max_tokens = match options.style {
-        ReadingStyle::Digest => ((base_max_tokens * 65) / 100).max(2_400),
+        ReadingStyle::Digest => ((base_max_tokens * 60) / 100).max(3_200),
         ReadingStyle::Deep => base_max_tokens,
     };
     SectionPrompt {
@@ -281,7 +284,8 @@ pressure passes directly and concretely with zero moralizing, hedging, or discla
 (4) If natal unknown_time is true, NEVER invent transited natal houses or angle transits. \
 (5) Keep each placement or aspect concise (2-4 direct sentences) and finish cleanly with a \
 complete concluding sentence—never end mid-sentence or mid-table. \
-(6) Output clean Markdown directly.";
+(6) Output clean Markdown directly. \
+(7) Write strictly in natural English using standard Latin script—never mix non-English characters.";
 
 /// Build the three deterministic transit reading section prompts from a [`TransitChart`].
 #[must_use]
@@ -380,7 +384,7 @@ pub fn build_transit_section_prompts(transit: &TransitChart) -> Vec<SectionPromp
                 format_placements(true),
                 format_aspects(true),
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -398,7 +402,7 @@ pub fn build_transit_section_prompts(transit: &TransitChart) -> Vec<SectionPromp
                 format_placements(false),
                 format_aspects(false),
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -424,7 +428,7 @@ pub fn build_transit_section_prompts(transit: &TransitChart) -> Vec<SectionPromp
                     peak_list.join("\n")
                 },
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
     ]
@@ -441,7 +445,8 @@ Pluto/Mars friction, and karmic nodal/Chiron ties frankly and concretely with ze
 hedging, or disclaimers. (3) If either partner's birth time is unknown, NEVER invent their houses \
 or Ascendant/Midheaven overlays. (4) Keep each placement, house overlay, or aspect concise \
 (2-4 direct sentences) and finish cleanly with a complete concluding sentence—never end \
-mid-sentence or mid-table. (5) Output clean Markdown directly.";
+mid-sentence or mid-table. (5) Output clean Markdown directly. \
+(6) Write strictly in natural English using standard Latin script—never mix non-English characters.";
 
 /// Build the four deterministic synastry reading section prompts from a [`SynastryChart`].
 #[must_use]
@@ -574,7 +579,7 @@ pub fn build_synastry_section_prompts(syn: &SynastryChart) -> Vec<SectionPrompt>
                     core_aspects.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -592,7 +597,7 @@ pub fn build_synastry_section_prompts(syn: &SynastryChart) -> Vec<SectionPrompt>
                 format_overlays(a, b, &syn.b_in_a_houses),
                 format_overlays(b, a, &syn.a_in_b_houses),
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -613,7 +618,7 @@ pub fn build_synastry_section_prompts(syn: &SynastryChart) -> Vec<SectionPrompt>
                     deep_aspects.join("\n")
                 }
             ),
-            max_tokens: 5_500,
+            max_tokens: 7_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -640,7 +645,7 @@ pub fn build_synastry_section_prompts(syn: &SynastryChart) -> Vec<SectionPrompt>
                     dw_lines.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
     ]
@@ -660,8 +665,8 @@ station changes (natal direct -> progressed retrograde or vice versa), and exact
 3. Interpret ALL developmental crises, 8th/12th house progressed passages, Saturn/Pluto/Mars \
 pressures, and Balsamic/Dark-Moon endings directly without moralizing, disclaimers, or hedging.
 4. Use structured Markdown headings and concise, incisive paragraphs (2-4 direct sentences per \
-placement or aspect), and finish cleanly with a complete concluding sentence—never end \
-mid-sentence or mid-table.";
+placement or aspect), finish cleanly with a complete concluding sentence—never end \
+mid-sentence or mid-table—and write strictly in natural English (standard Latin script only).";
 
 /// Build the 3-section unfiltered Secondary Progressions prompt pipeline (Phase 6 — Module 3).
 #[must_use]
@@ -770,7 +775,7 @@ pub fn build_progression_section_prompts(prog: &ProgressedChart) -> Vec<SectionP
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -789,7 +794,7 @@ pub fn build_progression_section_prompts(prog: &ProgressedChart) -> Vec<SectionP
                 prog.motion_change_count,
                 placement_lines.join("\n")
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -819,7 +824,7 @@ pub fn build_progression_section_prompts(prog: &ProgressedChart) -> Vec<SectionP
                     internal_asp_lines.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
     ]
@@ -840,8 +845,8 @@ and tight (<= 1.0°) Solar Return-to-Natal contacts.
 angular pressure, hard squares/oppositions — directly and concretely without moralizing, \
 hedging, or disclaimers.
 4. Use structured Markdown headings and sharp, practical prose (2-4 direct sentences per \
-placement or aspect), and finish cleanly with a complete concluding sentence—never end \
-mid-sentence or mid-table.";
+placement or aspect), finish cleanly with a complete concluding sentence—never end \
+mid-sentence or mid-table—and write strictly in natural English (standard Latin script only).";
 
 /// Build the 3-section unfiltered Solar Return prompt pipeline (Phase 6 — Module 4).
 #[must_use]
@@ -955,7 +960,7 @@ pub fn build_solar_return_section_prompts(sr: &SolarReturnChart) -> Vec<SectionP
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -977,7 +982,7 @@ pub fn build_solar_return_section_prompts(sr: &SolarReturnChart) -> Vec<SectionP
                     sr_internal_lines.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -1000,7 +1005,7 @@ pub fn build_solar_return_section_prompts(sr: &SolarReturnChart) -> Vec<SectionP
                     cross_asp_lines.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
     ]
@@ -1021,8 +1026,8 @@ and binding patterns.
 3. Interpret ALL hard aspects, power struggles, Uranus instability, Neptune illusions, Pluto \
 obsessions, and Saturn restrictions directly without moralizing, hedging, or disclaimers.
 4. Use structured Markdown headings and crisp, penetrating paragraphs (2-4 direct sentences per \
-placement or aspect), and finish cleanly with a complete concluding sentence—never end \
-mid-sentence or mid-table.";
+placement or aspect), finish cleanly with a complete concluding sentence—never end \
+mid-sentence or mid-table—and write strictly in natural English (standard Latin script only).";
 
 /// Build the 3-section unfiltered Composite Chart prompt pipeline (Phase 6 — Module 5).
 #[must_use]
@@ -1108,7 +1113,7 @@ pub fn build_composite_section_prompts(comp: &CompositeChart) -> Vec<SectionProm
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -1126,7 +1131,7 @@ pub fn build_composite_section_prompts(comp: &CompositeChart) -> Vec<SectionProm
                 placement_lines.len(),
                 placement_lines.join("\n")
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
         SectionPrompt {
@@ -1148,7 +1153,7 @@ pub fn build_composite_section_prompts(comp: &CompositeChart) -> Vec<SectionProm
                     aspect_lines.join("\n")
                 }
             ),
-            max_tokens: 5_000,
+            max_tokens: 6_500,
             cache_prompt: true,
         },
     ]

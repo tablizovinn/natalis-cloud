@@ -484,3 +484,80 @@ async fn cloud_mode_reasoning_only_zero_content_emits_error_event()
     assert!(!raw.contains("event: done"));
     Ok(())
 }
+
+#[tokio::test]
+async fn length_truncated_section_auto_continues_to_completion()
+-> Result<(), Box<dyn std::error::Error>> {
+    use natalis::interpreter::prompts::SectionPrompt;
+
+    let call_count = Arc::new(Mutex::new(0_usize));
+    let call_count_srv = Arc::clone(&call_count);
+
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(_body): Json<serde_json::Value>| {
+            let counter = Arc::clone(&call_count_srv);
+            async move {
+                let n = {
+                    let mut guard = counter.lock().await;
+                    *guard += 1;
+                    *guard
+                };
+                let sse = if n == 1 {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"The Moon squares the Ascendant and op\"},\"finish_reason\":null}]}\n\n\
+                     data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n\
+                     data: [DONE]\n\n"
+                } else {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"poses the Part of Fortune, completing the triad.\"},\"finish_reason\":null}]}\n\n\
+                     data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                     data: [DONE]\n\n"
+                };
+                axum::response::Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(sse))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let cfg = LlmConfig::cloud(
+        format!("http://{addr}/v1/chat/completions"),
+        Some("sk-test".to_string()),
+        DEFAULT_FREE_MODEL.to_string(),
+        DEFAULT_PRO_MODEL.to_string(),
+        None,
+        4,
+    );
+    let interpreter = LlmInterpreter::from_config(cfg, reqwest::Client::new());
+    let prompt = SectionPrompt {
+        index: 1,
+        id: "core_identity",
+        title: "Core Identity & Angles",
+        system: "Test system".to_string(),
+        user: "Test user".to_string(),
+        max_tokens: 100,
+        cache_prompt: false,
+    };
+
+    let (cache_tx, cache_rx) = tokio::sync::oneshot::channel();
+    let mut stream = interpreter
+        .start_prompts_stream_for_tier(vec![prompt], AiTier::Pro, Some(cache_tx))
+        .await?;
+    while stream.next().await.is_some() {}
+
+    let cached = cache_rx.await?;
+    assert_eq!(cached.len(), 1);
+    assert_eq!(
+        cached[0].text,
+        "The Moon squares the Ascendant and opposes the Part of Fortune, completing the triad."
+    );
+    assert_eq!(*call_count.lock().await, 2);
+    Ok(())
+}

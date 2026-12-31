@@ -883,7 +883,7 @@ export function App() {
                   <span className="mini-wheel-title">
                     {effectiveAskEngine === 'composite' ? 'Composite Wheel' : 'Live Mini-Wheel'}
                   </span>
-                  <span className="muted mini-wheel-hint">Click glyph to ask</span>
+                  <span className="muted mini-wheel-hint no-print">Click glyph to ask</span>
                 </div>
                 <NatalWheel
                   compact

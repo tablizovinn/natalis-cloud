@@ -533,8 +533,8 @@ impl LlmInterpreter {
         let req_body = ChatCompletionRequest {
             model: self.model_for_tier(tier).to_string(),
             stream: true,
-            temperature: 0.55,
-            top_p: 0.9,
+            temperature: Some(0.55),
+            top_p: (self.provider_mode == LlmProviderMode::Local).then_some(0.9),
             max_tokens: prepared.max_tokens,
             cache_prompt: self.send_cache_prompt.then_some(true),
             reasoning: self
@@ -625,26 +625,38 @@ impl LlmInterpreter {
         prompt: &SectionPrompt,
         model: &str,
     ) -> Result<reqwest::Response, InterpreterError> {
+        let messages = vec![
+            ChatMessage {
+                role: "system",
+                content: prompt.system.clone(),
+            },
+            ChatMessage {
+                role: "user",
+                content: prompt.user.clone(),
+            },
+        ];
+        self.open_messages_stream(messages, model, prompt.max_tokens, prompt.cache_prompt)
+            .await
+    }
+
+    async fn open_messages_stream(
+        &self,
+        messages: Vec<ChatMessage>,
+        model: &str,
+        max_tokens: u32,
+        cache_prompt: bool,
+    ) -> Result<reqwest::Response, InterpreterError> {
         let req_body = ChatCompletionRequest {
             model: model.to_string(),
             stream: true,
-            temperature: 0.7,
-            top_p: 0.9,
-            max_tokens: prompt.max_tokens,
-            cache_prompt: self.send_cache_prompt.then_some(prompt.cache_prompt),
+            temperature: Some(0.7),
+            top_p: (self.provider_mode == LlmProviderMode::Local).then_some(0.9),
+            max_tokens,
+            cache_prompt: self.send_cache_prompt.then_some(cache_prompt),
             reasoning: self
                 .disable_reasoning
                 .then_some(ReasoningConfig { enabled: false }),
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: prompt.system.clone(),
-                },
-                ChatMessage {
-                    role: "user",
-                    content: prompt.user.clone(),
-                },
-            ],
+            messages,
         };
 
         self.open_chat_stream(&req_body).await
@@ -667,6 +679,18 @@ impl LlmInterpreter {
                     "provider rejected reasoning=false with HTTP 400; retrying without reasoning override"
                 );
                 active_body.reasoning = None;
+                self.send_chat_request(&active_body).await
+            }
+            Err(InterpreterError::UpstreamHttpError {
+                status: 400, body, ..
+            }) if active_body.temperature.is_some()
+                && body.to_ascii_lowercase().contains("temperature") =>
+            {
+                warn!(
+                    model = %active_body.model,
+                    "provider rejected temperature override with HTTP 400; retrying without temperature"
+                );
+                active_body.temperature = None;
                 self.send_chat_request(&active_body).await
             }
             Err(InterpreterError::UpstreamHttpError { status, body, .. })
@@ -845,9 +869,9 @@ impl LlmInterpreter {
             (guard, resp)
         };
 
-        let mut dummy_buf = None;
+        let mut dummy_buf = String::new();
         match forward_openai_sse(resp, "qa", &tx, &mut dummy_buf).await {
-            Ok(0) => {
+            Ok(res) if res.chunks_emitted == 0 => {
                 warn!("LLM Q&A stream ended with 0 visible content tokens");
                 let _ = send_error_event(
                     &tx,
@@ -856,9 +880,9 @@ impl LlmInterpreter {
                 )
                 .await;
             }
-            Ok(emitted) => {
+            Ok(res) => {
                 let done_payload = serde_json::json!({
-                    "total_chunks_emitted": emitted,
+                    "total_chunks_emitted": res.chunks_emitted,
                 });
                 let _ = send_event(&tx, "done", &done_payload).await;
             }
@@ -912,6 +936,7 @@ impl LlmInterpreter {
 
         let mut total_chunks_emitted = 0_u64;
         let mut sections_completed = 0_u8;
+        let mut any_section_truncated = false;
         let mut collected: Option<Vec<StreamedSection>> = cache_tx.as_ref().map(|_| Vec::new());
 
         for (idx, prompt) in prompts.iter().enumerate() {
@@ -965,9 +990,12 @@ impl LlmInterpreter {
                 }
             };
 
-            let mut section_buf = collected.as_ref().map(|_| String::new());
-            match forward_openai_sse(resp, prompt.id, &tx, &mut section_buf).await {
-                Ok(0) => {
+            let mut section_text = String::new();
+            let mut section_emitted = 0_u64;
+            let mut finish_reason: Option<String>;
+
+            match forward_openai_sse(resp, prompt.id, &tx, &mut section_text).await {
+                Ok(res) if res.chunks_emitted == 0 => {
                     warn!(
                         section = prompt.id,
                         "LLM section stream ended with 0 visible content tokens"
@@ -980,28 +1008,9 @@ impl LlmInterpreter {
                     .await;
                     return;
                 }
-                Ok(emitted) => {
-                    total_chunks_emitted += emitted;
-                    sections_completed += 1;
-                    if let (Some(list), Some(text)) = (collected.as_mut(), section_buf) {
-                        list.push(StreamedSection {
-                            index: prompt.index,
-                            id: prompt.id.to_string(),
-                            title: prompt.title.to_string(),
-                            text,
-                        });
-                    }
-                    let section_done = serde_json::json!({
-                        "index": prompt.index,
-                        "id": prompt.id,
-                        "chunks_emitted": emitted,
-                    });
-                    if send_event(&tx, "section_done", &section_done)
-                        .await
-                        .is_err()
-                    {
-                        return;
-                    }
+                Ok(res) => {
+                    section_emitted += res.chunks_emitted;
+                    finish_reason = res.finish_reason;
                 }
                 Err(StreamForwardError::ClientDisconnected) => {
                     info!("SSE client disconnected mid-stream during {}", prompt.id);
@@ -1013,9 +1022,101 @@ impl LlmInterpreter {
                     return;
                 }
             }
+
+            // Seamlessly continue if the upstream model stopped at its token ceiling.
+            let mut continuations = 0_u8;
+            while finish_reason.as_deref() == Some("length")
+                && continuations < MAX_LENGTH_CONTINUATIONS
+                && !section_text.is_empty()
+            {
+                continuations += 1;
+                warn!(
+                    section = prompt.id,
+                    attempt = continuations,
+                    "section truncated by length; issuing automatic continuation"
+                );
+                let cont_messages = vec![
+                    ChatMessage {
+                        role: "system",
+                        content: prompt.system.clone(),
+                    },
+                    ChatMessage {
+                        role: "user",
+                        content: prompt.user.clone(),
+                    },
+                    ChatMessage {
+                        role: "assistant",
+                        content: section_text.clone(),
+                    },
+                    ChatMessage {
+                        role: "user",
+                        content: "Continue seamlessly from the exact character where your previous output stopped to finish this section cleanly with a complete concluding sentence. Do not repeat any text already written.".to_string(),
+                    },
+                ];
+                let cont_resp = tokio::select! {
+                    biased;
+                    () = tx.closed() => {
+                        info!("SSE client disconnected while awaiting continuation for {}", prompt.id);
+                        return;
+                    }
+                    res = self.open_messages_stream(cont_messages, &model, 2_500, false) => match res {
+                        Ok(r) => r,
+                        Err(err) => {
+                            warn!(section = prompt.id, "continuation failed to open: {err}");
+                            break;
+                        }
+                    }
+                };
+                match forward_openai_sse(cont_resp, prompt.id, &tx, &mut section_text).await {
+                    Ok(res) => {
+                        section_emitted += res.chunks_emitted;
+                        finish_reason = res.finish_reason;
+                        if res.chunks_emitted == 0 {
+                            break;
+                        }
+                    }
+                    Err(StreamForwardError::ClientDisconnected) => {
+                        info!(
+                            "SSE client disconnected mid-continuation during {}",
+                            prompt.id
+                        );
+                        return;
+                    }
+                    Err(StreamForwardError::Upstream(msg)) => {
+                        warn!("continuation upstream error during {}: {msg}", prompt.id);
+                        break;
+                    }
+                }
+            }
+
+            if finish_reason.as_deref() == Some("length") {
+                any_section_truncated = true;
+            }
+
+            total_chunks_emitted += section_emitted;
+            sections_completed += 1;
+            if let Some(list) = collected.as_mut() {
+                list.push(StreamedSection {
+                    index: prompt.index,
+                    id: prompt.id.to_string(),
+                    title: prompt.title.to_string(),
+                    text: section_text,
+                });
+            }
+            let section_done = serde_json::json!({
+                "index": prompt.index,
+                "id": prompt.id,
+                "chunks_emitted": section_emitted,
+            });
+            if send_event(&tx, "section_done", &section_done)
+                .await
+                .is_err()
+            {
+                return;
+            }
         }
 
-        if let (Some(sender), Some(sections)) = (cache_tx, collected) {
+        if !any_section_truncated && let (Some(sender), Some(sections)) = (cache_tx, collected) {
             let _ = sender.send(sections);
         }
 
@@ -1027,22 +1128,30 @@ impl LlmInterpreter {
     }
 }
 
+const MAX_LENGTH_CONTINUATIONS: u8 = 2;
+
+struct StreamForwardResult {
+    chunks_emitted: u64,
+    finish_reason: Option<String>,
+}
+
 enum StreamForwardError {
     ClientDisconnected,
     Upstream(String),
 }
 
-/// Read an OpenAI-compatible `text/event-stream` response from `llama-server.exe` and
-/// forward each `choices[0].delta.content` token as an SSE `token` event.
+/// Read an OpenAI-compatible `text/event-stream` response, buffering raw bytes per SSE line
+/// so multi-byte UTF-8 sequences split across TCP chunks never corrupt, and tracking `finish_reason`.
 async fn forward_openai_sse(
     resp: reqwest::Response,
     section_id: &str,
     tx: &mpsc::Sender<Result<Event, Infallible>>,
-    collect: &mut Option<String>,
-) -> Result<u64, StreamForwardError> {
+    collect: &mut String,
+) -> Result<StreamForwardResult, StreamForwardError> {
     let mut byte_stream = resp.bytes_stream();
-    let mut line_buf = String::new();
+    let mut byte_buf: Vec<u8> = Vec::new();
     let mut emitted = 0_u64;
+    let mut finish_reason: Option<String> = None;
 
     loop {
         let chunk_opt = tokio::select! {
@@ -1056,19 +1165,25 @@ async fn forward_openai_sse(
             break;
         };
         let bytes = chunk_res.map_err(|e| StreamForwardError::Upstream(e.to_string()))?;
-        let text = String::from_utf8_lossy(&bytes);
-        line_buf.push_str(&text);
+        byte_buf.extend_from_slice(&bytes);
 
-        while let Some(nl) = line_buf.find('\n') {
-            let line = line_buf[..nl].trim_end_matches('\r').to_string();
-            line_buf.drain(..=nl);
+        while let Some(nl) = byte_buf.iter().position(|b| *b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=nl).collect();
+            let line_str = String::from_utf8_lossy(&line_bytes);
+            let line = line_str.trim_end_matches(['\r', '\n']);
 
             if let Some(payload) = line.strip_prefix("data:") {
                 let data = payload.trim();
                 if data.is_empty() || data == "[DONE]" {
                     continue;
                 }
-                if let Some(token_text) = extract_delta_content(data)?
+                let (token_opt, reason_opt) = extract_delta_chunk(data)?;
+                if let Some(reason) = reason_opt
+                    && !reason.is_empty()
+                {
+                    finish_reason = Some(reason);
+                }
+                if let Some(token_text) = token_opt
                     && !token_text.is_empty()
                 {
                     let evt = serde_json::json!({
@@ -1078,9 +1193,7 @@ async fn forward_openai_sse(
                     if send_event(tx, "token", &evt).await.is_err() {
                         return Err(StreamForwardError::ClientDisconnected);
                     }
-                    if let Some(buf) = collect.as_mut() {
-                        buf.push_str(&token_text);
-                    }
+                    collect.push_str(&token_text);
                     emitted += 1;
                 }
             }
@@ -1088,32 +1201,42 @@ async fn forward_openai_sse(
     }
 
     // Flush any trailing line without a final newline.
-    let trailing = line_buf.trim();
+    let trailing_str = String::from_utf8_lossy(&byte_buf);
+    let trailing = trailing_str.trim();
     if let Some(payload) = trailing.strip_prefix("data:") {
         let data = payload.trim();
-        if !data.is_empty()
-            && data != "[DONE]"
-            && let Some(token_text) = extract_delta_content(data)?
-            && !token_text.is_empty()
-        {
-            let evt = serde_json::json!({
-                "section": section_id,
-                "text": token_text,
-            });
-            if send_event(tx, "token", &evt).await.is_err() {
-                return Err(StreamForwardError::ClientDisconnected);
+        if !data.is_empty() && data != "[DONE]" {
+            let (token_opt, reason_opt) = extract_delta_chunk(data)?;
+            if let Some(reason) = reason_opt
+                && !reason.is_empty()
+            {
+                finish_reason = Some(reason);
             }
-            if let Some(buf) = collect.as_mut() {
-                buf.push_str(&token_text);
+            if let Some(token_text) = token_opt
+                && !token_text.is_empty()
+            {
+                let evt = serde_json::json!({
+                    "section": section_id,
+                    "text": token_text,
+                });
+                if send_event(tx, "token", &evt).await.is_err() {
+                    return Err(StreamForwardError::ClientDisconnected);
+                }
+                collect.push_str(&token_text);
+                emitted += 1;
             }
-            emitted += 1;
         }
     }
 
-    Ok(emitted)
+    Ok(StreamForwardResult {
+        chunks_emitted: emitted,
+        finish_reason,
+    })
 }
 
-fn extract_delta_content(json_str: &str) -> Result<Option<String>, StreamForwardError> {
+fn extract_delta_chunk(
+    json_str: &str,
+) -> Result<(Option<String>, Option<String>), StreamForwardError> {
     let parsed: serde_json::Value = serde_json::from_str(json_str)
         .map_err(|e| StreamForwardError::Upstream(format!("malformed LLM SSE JSON: {e}")))?;
 
@@ -1123,15 +1246,18 @@ fn extract_delta_content(json_str: &str) -> Result<Option<String>, StreamForward
         )));
     }
 
-    let content = parsed
-        .get("choices")
-        .and_then(|c| c.get(0))
+    let choice0 = parsed.get("choices").and_then(|c| c.get(0));
+    let content = choice0
         .and_then(|c0| c0.get("delta"))
         .and_then(|d| d.get("content"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
+    let finish_reason = choice0
+        .and_then(|c0| c0.get("finish_reason"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
 
-    Ok(content)
+    Ok((content, finish_reason))
 }
 
 async fn send_event(
@@ -1175,8 +1301,10 @@ struct ReasoningConfig {
 struct ChatCompletionRequest {
     model: String,
     stream: bool,
-    temperature: f32,
-    top_p: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f32>,
     max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_prompt: Option<bool>,

@@ -1909,6 +1909,10 @@ button {
 }
 
 /* FR-009: Clean printable report stylesheet */
+.interp-section-inactive-tab {
+  display: none;
+}
+
 @media print {
   :root {
     color-scheme: light;
@@ -1916,8 +1920,8 @@ button {
 
   body {
     background: #ffffff !important;
-    color: #111827 !important;
-    font-size: 11pt;
+    color: #0f172a !important;
+    font-size: 10.5pt;
   }
 
   .bento-sidebar,
@@ -1931,7 +1935,12 @@ button {
   .qa-focus-pill,
   .segmented-toggle,
   .section-followup-btn,
+  .section-chevron,
   .ai-chip-ask-hint,
+  .mini-wheel-hint,
+  .ai-qa-pane,
+  .ai-section-nav,
+  .alert-success,
   .synastry-panel form,
   .transit-panel form,
   .progression-panel form,
@@ -1939,6 +1948,118 @@ button {
   .composite-panel form,
   .preset-row {
     display: none !important;
+  }
+
+  .site-header,
+  .brand,
+  .brand-copy,
+  .birth-summary-card,
+  .mini-wheel-card,
+  .executive-snapshot,
+  .ai-preview-chip,
+  .placement-card,
+  .aspect-visual-row,
+  .ruler-strip,
+  .interp-section,
+  .interp-section-visual,
+  .card {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+  }
+
+  .site-header {
+    border-bottom: 1px solid #cbd5e1 !important;
+    padding: 0 0 0.65rem !important;
+    margin-bottom: 0.75rem !important;
+  }
+
+  .brand-mark {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #92400e !important;
+    box-shadow: none !important;
+  }
+
+  .site-header h1,
+  .birth-summary-title,
+  .mini-wheel-title,
+  .interp-section-header h4,
+  .md-h1,
+  .md-prose h2,
+  .md-prose h3,
+  .md-prose h4,
+  .md-prose strong,
+  .placement-card-title,
+  .aspect-row-pair {
+    color: #0f172a !important;
+  }
+
+  .site-header .subtitle,
+  .birth-summary-label,
+  .birth-summary-meta,
+  .snapshot-badge,
+  .snapshot-meta,
+  .snapshot-bullets,
+  .snapshot-bullets li,
+  .ai-preview-chip span,
+  .ai-preview-chip .mono,
+  .placement-card-pos,
+  .aspect-row-meta,
+  .muted,
+  .subtitle,
+  .meta-label,
+  .data-table th {
+    color: #334155 !important;
+  }
+
+  .md-prose,
+  .md-prose p,
+  .md-prose li,
+  .md-prose td {
+    color: #1e293b !important;
+  }
+
+  .pill,
+  .pill-subtle,
+  .pill-state-done,
+  .pill-state-streaming,
+  .pill-state-idle,
+  .placement-mini-pill,
+  .placement-rx-badge,
+  .inline-astro-pill {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  .ai-split-workspace,
+  .ai-split-qa-collapsed,
+  .bento-workspace {
+    display: block !important;
+  }
+
+  .ai-left-companion {
+    position: static !important;
+    display: grid !important;
+    grid-template-columns: 1fr 220px !important;
+    gap: 0.75rem !important;
+    align-items: center !important;
+    margin-bottom: 0.85rem !important;
+  }
+
+  .mini-wheel-card .natal-wheel-svg {
+    max-width: 200px !important;
+  }
+
+  .interp-section-inactive-tab {
+    display: block !important;
+  }
+
+  .interp-section-body {
+    display: block !important;
   }
 
   .transit-tables-grid {
@@ -1964,22 +2085,10 @@ button {
     padding: 0;
   }
 
-  .bento-workspace {
-    display: block;
-  }
-
   .card,
   .interp-section,
   .cusp-cell,
   .angles-bar {
-    background: #ffffff !important;
-    color: #111827 !important;
-    border-color: #cbd5e1 !important;
-    box-shadow: none !important;
-  }
-
-  .card,
-  .interp-section {
     break-inside: auto !important;
     overflow: visible !important;
   }
@@ -1989,6 +2098,8 @@ button {
     overflow: visible !important;
   }
 
+  .executive-snapshot,
+  .ai-preview-grid,
   .cusp-cell,
   .angles-bar,
   .data-table tr,
@@ -2005,15 +2116,8 @@ button {
     break-after: avoid;
   }
 
-  .muted,
-  .subtitle,
-  .meta-label,
-  .data-table th {
-    color: #334155 !important;
-  }
-
   .natal-wheel-svg {
-    max-width: 480px;
+    max-width: 460px;
     margin: 0 auto;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;

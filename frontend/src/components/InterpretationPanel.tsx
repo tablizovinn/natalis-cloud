@@ -686,24 +686,31 @@ export function InterpretationPanel({
           )}
 
           {ctrl.completedSummary && (
-            <div className="alert alert-success" role="status">
+            <div className="alert alert-success no-print" role="status">
               {ctrl.completedSummary}
             </div>
           )}
 
-          {/* Full Reading Canvas: renders structured visual cards + streamed AI prose */}
+          {/* Full Reading Canvas: keep all sections mounted so Print/PDF includes every section */}
           {variant === 'full' ? (
             <div className="sections-stack" aria-label="Visual AI reading sections">
-              {effectiveSections.map((sec) => {
+              {ctrl.sections.map((sec) => {
                 const state = ctrl.sectionState[sec.id] ?? 'idle';
                 const content = ctrl.sectionText[sec.id] ?? '';
+                const isInactiveTab =
+                  readingLayout === 'tabbed' &&
+                  effectiveSections.every((vis) => vis.id !== sec.id);
                 const isCollapsed = readingLayout === 'all' && Boolean(collapsedSections[sec.id]);
                 const num = String(sec.index).padStart(2, '0');
                 return (
                   <article
                     key={sec.id}
                     id={`reading-section-${sec.id}`}
-                    className="interp-section interp-section-visual"
+                    className={
+                      isInactiveTab
+                        ? 'interp-section interp-section-visual interp-section-inactive-tab'
+                        : 'interp-section interp-section-visual'
+                    }
                   >
                     <header className="interp-section-header">
                       <button
