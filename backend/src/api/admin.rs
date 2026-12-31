@@ -282,7 +282,7 @@ pub async fn admin_overview_handler(
             COALESCE(SUM(free_previews_used), 0)::BIGINT AS free_previews,
             COALESCE(SUM(pro_reports_used), 0)::BIGINT AS pro_reports,
             COALESCE(SUM(ask_messages_used), 0)::BIGINT AS ask_messages
-        FROM usage_monthly
+        FROM usage_ledger
         WHERE period_ym = $1
         "#,
     )
@@ -456,7 +456,7 @@ pub async fn admin_users_handler(
             ls.current_period_end::TEXT AS sub_period_end,
             u.created_at::TEXT AS created_at
         FROM users u
-        LEFT JOIN usage_monthly um ON um.user_id = u.id AND um.period_ym = $1
+        LEFT JOIN usage_ledger um ON um.user_id = u.id AND um.period_ym = $1
         LEFT JOIN LATERAL (
             SELECT provider, plan, status, current_period_end
             FROM subscriptions s
@@ -606,7 +606,7 @@ pub async fn admin_user_action_handler(
             "Reset Chart Pass credits to 0.".to_string()
         }
         "reset_monthly_usage" => {
-            sqlx::query("DELETE FROM usage_monthly WHERE user_id = $1 AND period_ym = $2")
+            sqlx::query("DELETE FROM usage_ledger WHERE user_id = $1 AND period_ym = $2")
                 .bind(target_id)
                 .bind(&period_ym)
                 .execute(&mut *tx)
