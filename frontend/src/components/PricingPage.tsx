@@ -177,6 +177,106 @@ export function PricingPage({
         })}
       </div>
 
+      <section className="pricing-compare-section" aria-labelledby="pricing-compare-heading">
+        <h3 id="pricing-compare-heading">How NatalisChart Compares</h3>
+        <p className="muted pricing-compare-lead">
+          More astronomical flexibility and full printable PDF reports without locking essential
+          features behind $19.99/mo paywalls.
+        </p>
+
+        <div className="pricing-compare-wrap">
+          <table className="pricing-compare-table">
+            <thead>
+              <tr>
+                <th scope="col">Feature</th>
+                <th scope="col" className="col-natalis">NatalisChart</th>
+                <th scope="col">Typical AI Astrology Apps</th>
+                <th scope="col">Classic Free Chart Sites</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Astronomical Engine</td>
+                <td className="col-natalis"><strong>Swiss Ephemeris DE441</strong> (sub-arcsecond)</td>
+                <td>DE431 or simplified tables</td>
+                <td>Swiss Ephemeris</td>
+              </tr>
+              <tr>
+                <td>Zodiac &amp; House Systems</td>
+                <td className="col-natalis"><strong>Tropical + Sidereal (Lahiri)</strong> &middot; 5 House Systems</td>
+                <td>Usually locked to Tropical + Placidus only</td>
+                <td>Multiple systems, dated UI</td>
+              </tr>
+              <tr>
+                <td>Astrology Engines</td>
+                <td className="col-natalis"><strong>All 6</strong> (Natal, Transits, Synastry, Progressions, Solar Return, Composite)</td>
+                <td>2&ndash;4 engines (often missing Progressions &amp; Composite)</td>
+                <td>Separate manual tools</td>
+              </tr>
+              <tr>
+                <td>Full Printable PDF Report</td>
+                <td className="col-natalis"><strong>Included at $4.99 Chart Pass &amp; $9.99/mo Pro</strong></td>
+                <td>Often gated to $19.99/mo top tier</td>
+                <td>$15&ndash;$19 per single PDF</td>
+              </tr>
+              <tr>
+                <td>No-Subscription Option</td>
+                <td className="col-natalis"><strong>Yes &mdash; $4.99 One-Time Chart Pass</strong> (never expires)</td>
+                <td>Rarely offered (recurring subs only)</td>
+                <td>Paid per report</td>
+              </tr>
+              <tr>
+                <td>Grounded Chart Q&amp;A (AI)</td>
+                <td className="col-natalis"><strong>Included</strong> (tied strictly to your chart math)</td>
+                <td>Included (often generic horoscopes)</td>
+                <td>Not available</td>
+              </tr>
+              <tr>
+                <td>Weekly Exact Transit Emails</td>
+                <td className="col-natalis"><strong>Included in Pro</strong> (&le; 1.0&deg; peak hits)</td>
+                <td>Generic weekly horoscopes</td>
+                <td>Usually paid add-on</td>
+              </tr>
+              <tr>
+                <td>Privacy &amp; Transparency</td>
+                <td className="col-natalis"><strong>Zero ad trackers &middot; Open-source backend</strong></td>
+                <td>Closed-source &middot; Heavy tracking</td>
+                <td>Ad-heavy pages</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="pricing-faq-section" aria-labelledby="pricing-faq-heading">
+        <h3 id="pricing-faq-heading">Pricing FAQ</h3>
+        <div className="faq-list">
+          <details className="faq-item">
+            <summary>Can I get a full AI reading and PDF without subscribing?</summary>
+            <p>
+              Yes. The $4.99 One-Time Chart Pass unlocks 3 full Deep Dive readings across any of
+              our 6 engines, 25 grounded Q&amp;A credits that never expire, and printable PDF
+              reports &mdash; with zero recurring charge.
+            </p>
+          </details>
+          <details className="faq-item">
+            <summary>Can I cancel my Natalis Pro subscription anytime?</summary>
+            <p>
+              Yes. Cancel anytime in 1 click via Account &amp; Billing &rarr; Manage Billing &amp;
+              Invoices (hosted securely by Dodo Payments). You keep Pro access through the end of
+              your paid billing cycle.
+            </p>
+          </details>
+          <details className="faq-item">
+            <summary>Are Sidereal (Lahiri) and Whole Sign houses free?</summary>
+            <p>
+              Yes. Both Tropical and Sidereal (Lahiri) zodiacs and all 5 house systems (Placidus,
+              Whole Sign, Equal, Koch, Porphyry) are free on every tier, including with no account.
+            </p>
+          </details>
+        </div>
+      </section>
+
       <p className="pricing-footnote">
         Payments, invoicing, and global sales tax/VAT are handled securely by our Merchant of
         Record, <strong>Dodo Payments</strong>. Subscriptions can be managed or canceled anytime from your

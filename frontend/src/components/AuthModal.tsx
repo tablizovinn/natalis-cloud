@@ -757,7 +757,7 @@ export function AuthModal({
                           className="btn-gold-outline billing-plan-cta"
                           disabled
                         >
-                          Checkout Not Configured Yet
+                          Pro Checkout Launching Soon
                         </button>
                       )}
                     </div>

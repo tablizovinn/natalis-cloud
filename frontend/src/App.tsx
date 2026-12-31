@@ -58,6 +58,11 @@ import {
 } from './utils/legalRoutes';
 import { LegalPage } from './components/LegalPage';
 import { PricingPage } from './components/PricingPage';
+import {
+  BigThreeCard,
+  HomeShowcaseSection,
+  WelcomeHeroStrip,
+} from './components/LandingSections';
 import type {
   AskEngine,
   AskFocusContext,
@@ -835,6 +840,19 @@ export function App() {
         </main>
       ) : (
         <>
+          {!seoRoute && !accountIsPro && activeSection === 'chart' && (
+            <WelcomeHeroStrip
+              onFocusBirthForm={() => {
+                const input = document.getElementById('birth-date');
+                if (input) {
+                  input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  input.focus();
+                }
+              }}
+              onNavigatePricing={() => navigateSeoRoute('/pricing')}
+            />
+          )}
+
           {seoRoute && (
             <section className="card seo-intro-banner no-print" aria-label={seoRoute.heading}>
               <div className="seo-intro-copy">
@@ -1482,6 +1500,37 @@ export function App() {
           </div>
         )}
       </main>
+
+      {activeSection === 'chart' && (
+        <>
+          {chart && (
+            <BigThreeCard
+              chart={chart}
+              onOpenAiReading={() => {
+                setActiveSection('ai');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onDownloadShareCard={() => {
+                void downloadNatalShareCard('natalis-chart-wheel', chart).then((ok) => {
+                  setExportStatus(
+                    ok
+                      ? 'Downloaded 1080×1920 vertical Share Card PNG.'
+                      : 'Share Card export failed.',
+                  );
+                });
+              }}
+            />
+          )}
+          <HomeShowcaseSection
+            onSelectEngine={(engine) => {
+              handleEngineSwitch(engine);
+              setActiveSection('chart');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onNavigate={navigateSeoRoute}
+          />
+        </>
+      )}
         </>
       )}
 

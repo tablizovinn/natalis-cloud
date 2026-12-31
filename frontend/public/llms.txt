@@ -6,7 +6,7 @@ NatalisChart (also known as Natalis) is a 100% automated, self-serve digital Saa
 
 ## Key Features
 - **Astronomical Precision:** Swiss Ephemeris DE441 planetary ephemeris with offline 237,860-city GeoNames atlas plus OpenStreetMap fallback for small towns and villages.
-- **Flexible Astrology Systems:** Tropical and Sidereal (Lahiri ayanamsa) zodiacs, 7 house systems (Placidus, Whole Sign, Equal, Koch, Porphyry, Campanus, Regiomontanus), minor aspects, true/mean nodes, and automatic geometric pattern detection (Grand Trine, T-Square, Grand Cross, Yod, Stellium).
+- **Flexible Astrology Systems:** Tropical and Sidereal (Lahiri ayanamsa) zodiacs, 5 house systems (Placidus, Whole Sign, Equal, Koch, Porphyry), minor aspects, true/mean nodes, and automatic geometric pattern detection (Grand Trine, T-Square, Grand Cross, Yod, Stellium).
 - **6 Chart Engines:** Natal Chart, Transits, Synastry Compatibility (Bi-Wheel), Secondary Progressions, Solar Return (with relocation), and Composite Midpoint charts.
 - **AI Readings & Exports:** Streamed multi-section AI interpretations, grounded chart Q&A, SVG/PNG chart exports, Markdown reports, shareable story cards, and printable full PDF reports.
 - **Cloud Vault & Alerts:** Cross-device saved chart vault and optional weekly exact (<= 1.0 deg) Peak Transit email digests.
