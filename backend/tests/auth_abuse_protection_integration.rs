@@ -582,3 +582,86 @@ async fn google_oauth_flow_validates_state_and_creates_verified_session()
     cleanup_user_and_carryover(&pool, &auth, &email).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn password_signup_disabled_blocks_register_when_google_only()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _ = dotenvy::from_path(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".env"));
+    let database_url = std::env::var("DATABASE_URL")?;
+    let ephe_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ephe");
+
+    let ephemeris = Arc::new(EphemerisEngine::new(&ephe_dir)?);
+    let pool = connect_pool(&database_url).await?;
+    run_migrations(&pool).await?;
+
+    let llm_cfg = LlmConfig::cloud(
+        "http://127.0.0.1:9/v1/chat/completions".to_string(),
+        Some("sk-unused".to_string()),
+        DEFAULT_FREE_MODEL.to_string(),
+        DEFAULT_PRO_MODEL.to_string(),
+        None,
+        8,
+    );
+    let state = AppState {
+        ephemeris,
+        pool,
+        interpreter: LlmInterpreter::from_config(llm_cfg, reqwest::Client::new()),
+    };
+    let api_cfg = ApiConfig {
+        auth_required: true,
+        auth: AuthService::new(TEST_JWT_SECRET.to_vec(), false)?,
+        google_oauth: GoogleOAuthConfig {
+            client_id: Some("mock-id".to_string()),
+            client_secret: Some("mock-secret".to_string()),
+            redirect_uri: Some("http://127.0.0.1:3001/api/v1/auth/google/callback".to_string()),
+            ..Default::default()
+        },
+        allow_password_signup: false,
+        ..Default::default()
+    };
+    let app = build_router(state, &api_cfg);
+
+    let cfg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/auth/config")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    let cfg_json: Value =
+        serde_json::from_slice(&axum::body::to_bytes(cfg_resp.into_body(), 1024 * 64).await?)?;
+    assert_eq!(
+        cfg_json
+            .get("allow_password_signup")
+            .and_then(Value::as_bool),
+        Some(false)
+    );
+
+    let reg_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/register")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "email": "fake@gmail.com",
+                        "password": "super-secure-password",
+                        "accept_terms": true
+                    })
+                    .to_string(),
+                ))?,
+        )
+        .await?;
+    assert_eq!(reg_resp.status(), StatusCode::FORBIDDEN);
+    let err_json: Value =
+        serde_json::from_slice(&axum::body::to_bytes(reg_resp.into_body(), 1024 * 64).await?)?;
+    assert_eq!(
+        err_json.get("code").and_then(Value::as_str),
+        Some("password_signup_disabled")
+    );
+    Ok(())
+}

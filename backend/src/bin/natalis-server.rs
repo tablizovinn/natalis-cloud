@@ -183,11 +183,15 @@ async fn run() -> Result<(), String> {
     let google_oauth = load_google_oauth_config_from_env(&cors_allowed_origin);
     let email_verification_required =
         parse_optional_bool_env("EMAIL_VERIFICATION_REQUIRED", alerts.is_email_configured())?;
+    let default_allow_password_signup = !google_oauth.is_enabled() || alerts.is_email_configured();
+    let allow_password_signup =
+        parse_optional_bool_env("ALLOW_PASSWORD_SIGNUP", default_allow_password_signup)?;
     info!(
         trust_proxy_headers,
         turnstile_enabled = turnstile.is_enabled(),
         google_oauth_enabled = google_oauth.is_enabled(),
         email_verification_required,
+        allow_password_signup,
         "initialized edge hardening & anti-abuse config"
     );
 
@@ -204,6 +208,7 @@ async fn run() -> Result<(), String> {
             turnstile,
             google_oauth,
             email_verification_required,
+            allow_password_signup,
             ..Default::default()
         },
     );

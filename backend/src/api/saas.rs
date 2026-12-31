@@ -57,6 +57,7 @@ pub struct AuthRuntime {
     pub turnstile: TurnstileConfig,
     pub google_oauth: GoogleOAuthConfig,
     pub email_verification_required: bool,
+    pub allow_password_signup: bool,
     pub alerts: AlertsConfig,
     pub trust_proxy_headers: bool,
     pub http: reqwest::Client,
@@ -68,6 +69,7 @@ pub struct AuthConfigResponse {
     pub turnstile_site_key: Option<String>,
     pub google_oauth_enabled: bool,
     pub email_verification_required: bool,
+    pub allow_password_signup: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -174,6 +176,7 @@ pub async fn auth_config_handler(
         turnstile_site_key: auth_rt.turnstile.public_site_key(),
         google_oauth_enabled: auth_rt.google_oauth.is_enabled(),
         email_verification_required: auth_rt.email_verification_required,
+        allow_password_signup: auth_rt.allow_password_signup,
     })
 }
 
@@ -184,6 +187,13 @@ pub async fn register_handler(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
+    if !auth_rt.allow_password_signup {
+        return Err(ApiError::forbidden(
+            "password_signup_disabled",
+            "Email/password signups are currently disabled. Use Continue with Google to create a verified free account.",
+        ));
+    }
+
     let peer_ip = connect_info.map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |Extension(ci)| ci.0.ip());
     let client_ip = extract_client_ip(&headers, peer_ip, auth_rt.trust_proxy_headers);
 

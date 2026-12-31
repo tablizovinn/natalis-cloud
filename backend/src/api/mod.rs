@@ -125,6 +125,8 @@ pub struct ApiConfig {
     pub google_oauth: GoogleOAuthConfig,
     /// Require verified email before unlocking AI readings and Q&A.
     pub email_verification_required: bool,
+    /// Allow creating new accounts via email + password (auto-disabled in prod when Google OAuth is active without email verification).
+    pub allow_password_signup: bool,
 }
 
 impl Default for ApiConfig {
@@ -144,6 +146,7 @@ impl Default for ApiConfig {
             turnstile: TurnstileConfig::default(),
             google_oauth: GoogleOAuthConfig::default(),
             email_verification_required: false,
+            allow_password_signup: true,
         }
     }
 }
@@ -310,6 +313,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         turnstile: config.turnstile.clone(),
         google_oauth: config.google_oauth.clone(),
         email_verification_required: config.email_verification_required,
+        allow_password_signup: config.allow_password_signup,
         alerts: config.alerts.clone(),
         trust_proxy_headers: config.trust_proxy_headers,
         http: shared_http.clone(),

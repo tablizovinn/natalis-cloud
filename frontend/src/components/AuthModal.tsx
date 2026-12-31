@@ -93,6 +93,7 @@ export function AuthModal({
   const [displayName, setDisplayName] = useState('');
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [showPasswordLogin, setShowPasswordLogin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [checkoutBusyPlan, setCheckoutBusyPlan] = useState<string | null>(null);
@@ -121,6 +122,7 @@ export function AuthModal({
     setVerifyCode('');
     setAcceptTerms(false);
     setConfirmDeleteOpen(false);
+    setShowPasswordLogin(false);
   }, [initialTab, initialError, open]);
 
   useEffect(() => {
@@ -169,6 +171,11 @@ export function AuthModal({
 
   if (!open) return null;
 
+  const googleOnlyMode = Boolean(
+    authConfig?.google_oauth_enabled && authConfig.allow_password_signup === false,
+  );
+  const effectiveTab: 'login' | 'register' = googleOnlyMode ? 'login' : tab;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -177,16 +184,16 @@ export function AuthModal({
       setErrorMsg('Enter a valid email address.');
       return;
     }
-    if (tab === 'register' && password.length < 8) {
+    if (effectiveTab === 'register' && password.length < 8) {
       setErrorMsg('Password must be at least 8 characters.');
       return;
     }
-    if (tab === 'register' && !acceptTerms) {
+    if (effectiveTab === 'register' && !acceptTerms) {
       setErrorMsg('Please accept the Terms of Service, Privacy Policy, and Disclaimer to continue.');
       return;
     }
     const turnstileRequired = Boolean(
-      tab === 'register' && authConfig?.turnstile_enabled && authConfig.turnstile_site_key,
+      effectiveTab === 'register' && authConfig?.turnstile_enabled && authConfig.turnstile_site_key,
     );
     if (turnstileRequired && !turnstileToken) {
       setErrorMsg('Please complete the human verification check.');
@@ -195,7 +202,7 @@ export function AuthModal({
 
     setSubmitting(true);
     try {
-      if (tab === 'register') {
+      if (effectiveTab === 'register') {
         const res = await registerAccount({
           email: cleanEmail,
           password,
@@ -323,7 +330,7 @@ export function AuthModal({
   };
 
   const handleGoogleSignIn = () => {
-    if (tab === 'register' && !acceptTerms) {
+    if (!googleOnlyMode && tab === 'register' && !acceptTerms) {
       setErrorMsg('Please accept the Terms of Service, Privacy Policy, and Disclaimer to continue.');
       return;
     }
@@ -831,34 +838,36 @@ export function AuthModal({
           </div>
         ) : (
           <>
-            <div className="segmented-toggle auth-tabs" role="tablist" aria-label="Authentication mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'login'}
-                className={tab === 'login' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'}
-                onClick={() => {
-                  setTab('login');
-                  setErrorMsg(null);
-                }}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'register'}
-                className={
-                  tab === 'register' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'
-                }
-                onClick={() => {
-                  setTab('register');
-                  setErrorMsg(null);
-                }}
-              >
-                Create Free Account
-              </button>
-            </div>
+            {!googleOnlyMode && (
+              <div className="segmented-toggle auth-tabs" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'login'}
+                  className={tab === 'login' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'}
+                  onClick={() => {
+                    setTab('login');
+                    setErrorMsg(null);
+                  }}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'register'}
+                  className={
+                    tab === 'register' ? 'segmented-btn segmented-btn-active' : 'segmented-btn'
+                  }
+                  onClick={() => {
+                    setTab('register');
+                    setErrorMsg(null);
+                  }}
+                >
+                  Create Free Account
+                </button>
+              </div>
+            )}
 
             <form className="auth-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
               {authConfig?.google_oauth_enabled && (
@@ -895,9 +904,11 @@ export function AuthModal({
                     </svg>
                     <span>Continue with Google</span>
                   </button>
-                  {tab === 'login' && (
+                  {(googleOnlyMode || effectiveTab === 'login') && (
                     <p className="auth-google-caption muted">
-                      New Google sign-ins confirm you are 18+ and accept our{' '}
+                      {googleOnlyMode
+                        ? 'Sign in or create a verified free account with Google. By continuing, you confirm you are 18+ and accept our '
+                        : 'New Google sign-ins confirm you are 18+ and accept our '}
                       <a href="/legal/terms" target="_blank" rel="noreferrer">
                         Terms
                       </a>{' '}
@@ -908,108 +919,145 @@ export function AuthModal({
                       .
                     </p>
                   )}
-                  <div className="auth-divider" aria-hidden="true">
-                    <span>or continue with email</span>
-                  </div>
+                  {!googleOnlyMode && (
+                    <div className="auth-divider" aria-hidden="true">
+                      <span>or continue with email</span>
+                    </div>
+                  )}
                 </>
               )}
 
-              {tab === 'register' && (
-                <div className="field">
-                  <label htmlFor="auth-display-name">Display Name (Optional)</label>
-                  <input
-                    id="auth-display-name"
-                    type="text"
-                    autoComplete="name"
-                    placeholder="e.g. Hannah"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                  />
-                </div>
+              {googleOnlyMode && !showPasswordLogin && (
+                <>
+                  {errorMsg && (
+                    <div className="alert alert-danger" role="alert">
+                      {errorMsg}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="auth-legacy-login-toggle"
+                    onClick={() => {
+                      setShowPasswordLogin(true);
+                      setErrorMsg(null);
+                    }}
+                  >
+                    Have an existing email &amp; password account? Sign in
+                  </button>
+                </>
               )}
 
-              <div className="field">
-                <label htmlFor="auth-email">Email Address</label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </div>
+              {(!googleOnlyMode || showPasswordLogin) && (
+                <>
+                  {googleOnlyMode && (
+                    <div className="auth-divider" aria-hidden="true">
+                      <span>existing account sign in</span>
+                    </div>
+                  )}
 
-              <div className="field">
-                <label htmlFor="auth-password">
-                  Password {tab === 'register' && <span className="muted">(min. 8 characters)</span>}
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  autoComplete={tab === 'register' ? 'new-password' : 'current-password'}
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </div>
+                  {effectiveTab === 'register' && (
+                    <div className="field">
+                      <label htmlFor="auth-display-name">Display Name (Optional)</label>
+                      <input
+                        id="auth-display-name"
+                        type="text"
+                        autoComplete="name"
+                        placeholder="e.g. Hannah"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                      />
+                    </div>
+                  )}
 
-              {tab === 'register' && (
-                <label className="auth-clickwrap">
-                  <input
-                    type="checkbox"
-                    checked={acceptTerms}
-                    onChange={(e) => setAcceptTerms(e.target.checked)}
-                  />
-                  <span>
-                    I confirm I am at least 18 years old and agree to the{' '}
-                    <a href="/legal/terms" target="_blank" rel="noreferrer">
-                      Terms of Service
-                    </a>
-                    ,{' '}
-                    <a href="/legal/privacy" target="_blank" rel="noreferrer">
-                      Privacy Policy
-                    </a>
-                    , and{' '}
-                    <a href="/legal/disclaimer" target="_blank" rel="noreferrer">
-                      Disclaimer
-                    </a>
-                    .
-                  </span>
-                </label>
+                  <div className="field">
+                    <label htmlFor="auth-email">Email Address</label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="auth-password">
+                      Password{' '}
+                      {effectiveTab === 'register' && (
+                        <span className="muted">(min. 8 characters)</span>
+                      )}
+                    </label>
+                    <input
+                      id="auth-password"
+                      type="password"
+                      autoComplete={
+                        effectiveTab === 'register' ? 'new-password' : 'current-password'
+                      }
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  {effectiveTab === 'register' && (
+                    <label className="auth-clickwrap">
+                      <input
+                        type="checkbox"
+                        checked={acceptTerms}
+                        onChange={(e) => setAcceptTerms(e.target.checked)}
+                      />
+                      <span>
+                        I confirm I am at least 18 years old and agree to the{' '}
+                        <a href="/legal/terms" target="_blank" rel="noreferrer">
+                          Terms of Service
+                        </a>
+                        ,{' '}
+                        <a href="/legal/privacy" target="_blank" rel="noreferrer">
+                          Privacy Policy
+                        </a>
+                        , and{' '}
+                        <a href="/legal/disclaimer" target="_blank" rel="noreferrer">
+                          Disclaimer
+                        </a>
+                        .
+                      </span>
+                    </label>
+                  )}
+
+                  {effectiveTab === 'register' &&
+                    authConfig?.turnstile_enabled &&
+                    authConfig.turnstile_site_key && (
+                      <TurnstileWidget
+                        siteKey={authConfig.turnstile_site_key}
+                        resetKey={turnstileResetKey}
+                        onToken={setTurnstileToken}
+                      />
+                    )}
+
+                  {errorMsg && (
+                    <div className="alert alert-danger" role="alert">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="btn-gold-solid auth-full-btn"
+                    disabled={submitting}
+                  >
+                    {submitting
+                      ? effectiveTab === 'register'
+                        ? 'Creating Account…'
+                        : 'Signing In…'
+                      : effectiveTab === 'register'
+                        ? 'Create Free Account'
+                        : 'Sign In'}
+                  </button>
+                </>
               )}
-
-              {tab === 'register' &&
-                authConfig?.turnstile_enabled &&
-                authConfig.turnstile_site_key && (
-                  <TurnstileWidget
-                    siteKey={authConfig.turnstile_site_key}
-                    resetKey={turnstileResetKey}
-                    onToken={setTurnstileToken}
-                  />
-                )}
-
-              {errorMsg && (
-                <div className="alert alert-danger" role="alert">
-                  {errorMsg}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="btn-gold-solid auth-full-btn"
-                disabled={submitting}
-              >
-                {submitting
-                  ? tab === 'register'
-                    ? 'Creating Account…'
-                    : 'Signing In…'
-                  : tab === 'register'
-                    ? 'Create Free Account'
-                    : 'Sign In'}
-              </button>
             </form>
 
             <p className="auth-free-note muted">

@@ -3907,3 +3907,18 @@ button {
 .verify-email-status {
   font-size: 0.78rem;
 }
+
+.auth-legacy-login-toggle {
+  background: none;
+  border: 0;
+  padding: 0.25rem 0;
+  color: var(--text-muted, #98abc9);
+  font-size: 0.78rem;
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: center;
+}
+
+.auth-legacy-login-toggle:hover {
+  color: var(--accent-gold, #f5cb5c);
+}

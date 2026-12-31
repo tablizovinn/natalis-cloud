@@ -71,11 +71,13 @@ function mockPlansFetch(
     turnstile_site_key: string | null;
     google_oauth_enabled?: boolean;
     email_verification_required?: boolean;
+    allow_password_signup?: boolean;
   } = {
     turnstile_enabled: false,
     turnstile_site_key: null,
     google_oauth_enabled: false,
     email_verification_required: false,
+    allow_password_signup: true,
   },
 ) {
   return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -85,6 +87,7 @@ function mockPlansFetch(
           JSON.stringify({
             google_oauth_enabled: false,
             email_verification_required: false,
+            allow_password_signup: true,
             ...authConfig,
           }),
           {
@@ -485,5 +488,41 @@ describe('AuthModal', () => {
         body: JSON.stringify({ code: '123456' }),
       }),
     );
+  });
+
+  it('hides email signup form in Google-only mode and allows toggling legacy sign-in', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      mockPlansFetch(SAMPLE_PLANS, {
+        turnstile_enabled: false,
+        turnstile_site_key: null,
+        google_oauth_enabled: true,
+        email_verification_required: false,
+        allow_password_signup: false,
+      }),
+    );
+
+    render(
+      <AuthModal
+        open
+        initialTab="register"
+        account={null}
+        onClose={vi.fn()}
+        onAuthSuccess={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole('button', { name: /Continue with Google/i })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Create Free Account' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email Address/i)).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: /Have an existing email & password account\? Sign in/i }),
+    );
+    expect(screen.getByLabelText(/Email Address/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Display Name/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
   });
 });

@@ -794,4 +794,5 @@ export interface AuthConfigResponse {
   turnstile_site_key: string | null;
   google_oauth_enabled: boolean;
   email_verification_required: boolean;
+  allow_password_signup: boolean;
 }
