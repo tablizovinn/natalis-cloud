@@ -9,6 +9,7 @@ import {
   parseCoordinate,
   parseCoordinatePair,
 } from '../utils/coordinates';
+import { formatLocationLabel } from '../utils/locationFormat';
 import type { PartnerBFormState } from '../utils/partnerState';
 import { TimezoneSelect } from './TimezoneSelect';
 
@@ -27,7 +28,7 @@ const SIDEBAR_PARTNER_PRESETS: readonly PartnerPreset[] = [
   {
     chip: '1962 Stellium',
     labelB: 'New Delhi 1962',
-    cityQuery: 'New Delhi, IN',
+    cityQuery: 'New Delhi, India',
     date: '1962-02-05',
     time: '05:30:00',
     timezone: 'Asia/Kolkata',
@@ -37,7 +38,7 @@ const SIDEBAR_PARTNER_PRESETS: readonly PartnerPreset[] = [
   {
     chip: 'Sydney',
     labelB: 'Sydney 1995',
-    cityQuery: 'Sydney, AU',
+    cityQuery: 'Sydney, New South Wales, Australia',
     date: '1995-12-25',
     time: '18:00:00',
     timezone: 'Australia/Sydney',
@@ -47,7 +48,7 @@ const SIDEBAR_PARTNER_PRESETS: readonly PartnerPreset[] = [
   {
     chip: 'J2000',
     labelB: 'London J2000',
-    cityQuery: 'London, GB',
+    cityQuery: 'London, England, United Kingdom',
     date: '2000-01-01',
     time: '12:00:00',
     timezone: 'Europe/London',
@@ -76,11 +77,25 @@ export function SidebarPartnerB({
   const [manualOpen, setManualOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<LocationRecord[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const [isSearching, setIsSearching] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchTimerRef = useRef<number | null>(null);
+  const autocompleteWrapRef = useRef<HTMLDivElement | null>(null);
+  const cityInputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
+
+  useEffect(() => {
+    if (!showDropdown) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (autocompleteWrapRef.current && !autocompleteWrapRef.current.contains(ev.target as Node)) {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showDropdown]);
 
   useEffect(() => {
     return () => {
@@ -103,16 +118,16 @@ export function SidebarPartnerB({
 
   const selectSuggestion = (loc: LocationRecord) => {
     cancelPendingSearch();
-    const label = [loc.name, loc.admin1_code, loc.country_code].filter(Boolean).join(', ');
     onChange({
       ...partnerB,
-      cityQuery: label,
+      cityQuery: formatLocationLabel(loc),
       latitude: loc.latitude.toFixed(4),
       longitude: loc.longitude.toFixed(4),
       timezone: loc.timezone,
     });
     setSuggestions([]);
     setShowDropdown(false);
+    setActiveSuggestion(-1);
     setLocalError(null);
   };
 
@@ -170,6 +185,7 @@ export function SidebarPartnerB({
         .then((res) => {
           setSuggestions(res.locations);
           setShowDropdown(true);
+          setActiveSuggestion(res.locations.length > 0 ? 0 : -1);
         })
         .catch(() => {
           if (!controller.signal.aborted) setSuggestions([]);
@@ -308,44 +324,97 @@ export function SidebarPartnerB({
           </label>
         </div>
 
-        <div className="field autocomplete-wrap">
+        <div className="field autocomplete-wrap" ref={autocompleteWrapRef}>
           <label htmlFor="side-partner-city">Birth Location</label>
-          <input
-            id="side-partner-city"
-            type="text"
-            role="combobox"
-            aria-expanded={showDropdown && suggestions.length > 0}
-            aria-controls={listboxId}
-            aria-autocomplete="list"
-            placeholder="City or DMS coordinates..."
-            value={partnerB.cityQuery}
-            onChange={(e) => handleCityInput(e.target.value)}
-            onBlur={() => window.setTimeout(() => setShowDropdown(false), 150)}
-          />
-          {isSearching && <span className="field-hint">Searching…</span>}
-          {showDropdown && suggestions.length > 0 && (
-            <ul id={listboxId} className="autocomplete-list" role="listbox">
-              {suggestions.map((loc) => (
-                <li
-                  key={loc.geoname_id}
-                  role="option"
-                  aria-selected={false}
-                  onMouseDown={(ev) => {
-                    ev.preventDefault();
-                    selectSuggestion(loc);
-                  }}
-                >
-                  <span className="loc-primary">
-                    {loc.name}
-                    {loc.admin1_code ? `, ${loc.admin1_code}` : ''}, {loc.country_code}
-                  </span>
-                  <span className="loc-meta mono">
-                    {loc.timezone} · {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="location-input-box">
+            <svg
+              className="location-input-pin"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            <input
+              id="side-partner-city"
+              ref={cityInputRef}
+              type="text"
+              role="combobox"
+              aria-expanded={showDropdown && suggestions.length > 0}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              placeholder="City, town, or barangay..."
+              value={partnerB.cityQuery}
+              onChange={(e) => handleCityInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (!showDropdown || suggestions.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveSuggestion((prev) => (prev + 1) % suggestions.length);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveSuggestion((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+                } else if (e.key === 'Enter' && activeSuggestion >= 0) {
+                  const chosen = suggestions[activeSuggestion];
+                  if (chosen) {
+                    e.preventDefault();
+                    selectSuggestion(chosen);
+                  }
+                } else if (e.key === 'Escape') {
+                  setShowDropdown(false);
+                }
+              }}
+            />
+            {isSearching ? (
+              <span className="location-input-spinner" aria-hidden="true" />
+            ) : partnerB.cityQuery.trim().length > 0 ? (
+              <button
+                type="button"
+                className="location-input-clear"
+                aria-label="Clear Partner B birth location"
+                onClick={() => {
+                  cancelPendingSearch();
+                  onChange({ ...partnerB, cityQuery: '' });
+                  setSuggestions([]);
+                  setShowDropdown(false);
+                  setActiveSuggestion(-1);
+                  cityInputRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            ) : null}
+
+            {showDropdown && suggestions.length > 0 && (
+              <ul id={listboxId} className="autocomplete-list" role="listbox">
+                {suggestions.map((loc, idx) => (
+                  <li
+                    key={loc.geoname_id}
+                    role="option"
+                    aria-selected={idx === activeSuggestion}
+                    className={idx === activeSuggestion ? 'active' : undefined}
+                    onMouseDown={(ev) => {
+                      ev.preventDefault();
+                      selectSuggestion(loc);
+                    }}
+                  >
+                    <span className="loc-primary">{formatLocationLabel(loc)}</span>
+                    <span className="loc-meta mono">
+                      {loc.timezone} · {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {isSearching && <span className="field-hint">Searching locations…</span>}
 
           <div className="coord-summary">
             <span className="mono">

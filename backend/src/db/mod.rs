@@ -17,11 +17,13 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use zip::ZipArchive;
 
+pub mod geocoder;
+
 /// Batch size for bulk `UNNEST` upserts during `seed-geonames`.
 const SEED_BATCH_SIZE: usize = 2_000;
 
-/// Single GeoNames city record returned by `/api/v1/locations/search`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+/// Single GeoNames city record (or OpenStreetMap fallback record) returned by `/api/v1/locations/search`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocationRecord {
     pub geoname_id: i32,
     pub name: String,
@@ -32,6 +34,77 @@ pub struct LocationRecord {
     pub longitude: f64,
     pub timezone: String,
     pub population: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct DbLocationRow {
+    geoname_id: i32,
+    name: String,
+    asciiname: String,
+    country_code: String,
+    admin1_code: String,
+    latitude: f64,
+    longitude: f64,
+    timezone: String,
+    population: i64,
+}
+
+impl From<DbLocationRow> for LocationRecord {
+    fn from(r: DbLocationRow) -> Self {
+        Self {
+            geoname_id: r.geoname_id,
+            name: r.name,
+            asciiname: r.asciiname,
+            country_code: r.country_code,
+            admin1_code: r.admin1_code,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            timezone: r.timezone,
+            population: r.population,
+            region_name: None,
+            country_name: None,
+            source: None,
+        }
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct FuzzyLocationRow {
+    geoname_id: i32,
+    name: String,
+    asciiname: String,
+    country_code: String,
+    admin1_code: String,
+    latitude: f64,
+    longitude: f64,
+    timezone: String,
+    population: i64,
+    sim: f64,
+}
+
+impl From<FuzzyLocationRow> for LocationRecord {
+    fn from(r: FuzzyLocationRow) -> Self {
+        Self {
+            geoname_id: r.geoname_id,
+            name: r.name,
+            asciiname: r.asciiname,
+            country_code: r.country_code,
+            admin1_code: r.admin1_code,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            timezone: r.timezone,
+            population: r.population,
+            region_name: None,
+            country_name: None,
+            source: None,
+        }
+    }
 }
 
 /// Summary returned after an idempotent GeoNames `cities500` import.
@@ -97,10 +170,21 @@ pub async fn search_locations(
     raw_query: &str,
     limit: i64,
 ) -> Result<Vec<LocationRecord>, DbError> {
+    let (results, _strong) = search_locations_with_match_info(pool, raw_query, limit).await?;
+    Ok(results)
+}
+
+/// Search the offline GeoNames `cities500` atlas and report whether a strong local match was found
+/// (`>= 1` exact prefix hit or a fuzzy trigram hit with `similarity >= 0.55`).
+pub async fn search_locations_with_match_info(
+    pool: &PgPool,
+    raw_query: &str,
+    limit: i64,
+) -> Result<(Vec<LocationRecord>, bool), DbError> {
     let clamped_limit = limit.clamp(1, 25);
     let (city_part, country_filter) = parse_query_and_country(raw_query);
     if city_part.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
 
     // Normalize input (strip accents + lowercase + trim) in PostgreSQL once so index lookups match `lower(asciiname)`.
@@ -110,14 +194,14 @@ pub async fn search_locations(
         .await?;
     let normalized = normalized.unwrap_or_default().trim().to_string();
     if normalized.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
 
     let prefix_pattern = format!("{normalized}%");
 
     // Stage 1: Exact prefix matches prioritized by exact match, then population DESC.
-    let mut results: Vec<LocationRecord> = if let Some(ref cc) = country_filter {
-        sqlx::query_as::<_, LocationRecord>(
+    let stage1: Vec<DbLocationRow> = if let Some(ref cc) = country_filter {
+        sqlx::query_as::<_, DbLocationRow>(
             r#"
             SELECT geoname_id, name, asciiname, country_code, admin1_code,
                    latitude, longitude, timezone, population
@@ -135,7 +219,7 @@ pub async fn search_locations(
         .fetch_all(pool)
         .await?
     } else {
-        sqlx::query_as::<_, LocationRecord>(
+        sqlx::query_as::<_, DbLocationRow>(
             r#"
             SELECT geoname_id, name, asciiname, country_code, admin1_code,
                    latitude, longitude, timezone, population
@@ -152,15 +236,19 @@ pub async fn search_locations(
         .await?
     };
 
+    let mut strong_local_match = !stage1.is_empty();
+    let mut results: Vec<LocationRecord> = stage1.into_iter().map(LocationRecord::from).collect();
+
     // Stage 2: Trigram fuzzy fallback (`pg_trgm`) when prefix lookup did not fill `limit`.
     let remaining = clamped_limit - (results.len() as i64);
     if remaining > 0 && normalized.chars().count() >= 3 {
         let fetch_extra = clamped_limit;
-        let fuzzy: Vec<LocationRecord> = if let Some(ref cc) = country_filter {
-            sqlx::query_as::<_, LocationRecord>(
+        let fuzzy: Vec<FuzzyLocationRow> = if let Some(ref cc) = country_filter {
+            sqlx::query_as::<_, FuzzyLocationRow>(
                 r#"
                 SELECT geoname_id, name, asciiname, country_code, admin1_code,
-                       latitude, longitude, timezone, population
+                       latitude, longitude, timezone, population,
+                       similarity(lower(asciiname), $1)::DOUBLE PRECISION AS sim
                 FROM locations
                 WHERE lower(asciiname) % $1
                   AND country_code = $2
@@ -174,10 +262,11 @@ pub async fn search_locations(
             .fetch_all(pool)
             .await?
         } else {
-            sqlx::query_as::<_, LocationRecord>(
+            sqlx::query_as::<_, FuzzyLocationRow>(
                 r#"
                 SELECT geoname_id, name, asciiname, country_code, admin1_code,
-                       latitude, longitude, timezone, population
+                       latitude, longitude, timezone, population,
+                       similarity(lower(asciiname), $1)::DOUBLE PRECISION AS sim
                 FROM locations
                 WHERE lower(asciiname) % $1
                 ORDER BY similarity(lower(asciiname), $1) DESC, population DESC
@@ -192,25 +281,154 @@ pub async fn search_locations(
 
         let mut seen: HashSet<i32> = results.iter().map(|r| r.geoname_id).collect();
         for rec in fuzzy {
+            if rec.sim >= 0.55 {
+                strong_local_match = true;
+            }
             if results.len() as i64 >= clamped_limit {
-                break;
+                continue;
             }
             if seen.insert(rec.geoname_id) {
-                results.push(rec);
+                results.push(LocationRecord::from(rec));
             }
         }
     }
 
-    Ok(results)
+    Ok((results, strong_local_match))
 }
 
-/// Parse optional trailing `", CC"` ISO-3166 alpha-2 country code from an autocomplete query.
+/// Resolve the closest IANA timezone offline from the seeded `locations` table.
+pub async fn resolve_nearest_timezone(
+    pool: &PgPool,
+    lat: f64,
+    lon: f64,
+    country_code: &str,
+) -> Result<String, DbError> {
+    if country_code.len() == 2 {
+        let tz: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT timezone
+            FROM locations
+            WHERE country_code = $1
+              AND latitude BETWEEN $2 - 3.0 AND $2 + 3.0
+              AND longitude BETWEEN $3 - 3.0 AND $3 + 3.0
+            ORDER BY ((latitude - $2) * (latitude - $2) + (longitude - $3) * (longitude - $3)) ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(country_code.to_ascii_uppercase())
+        .bind(lat)
+        .bind(lon)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(found) = tz {
+            return Ok(found);
+        }
+    }
+
+    let nearby: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT timezone
+        FROM locations
+        WHERE latitude BETWEEN $1 - 5.0 AND $1 + 5.0
+          AND longitude BETWEEN $2 - 5.0 AND $2 + 5.0
+        ORDER BY ((latitude - $1) * (latitude - $1) + (longitude - $2) * (longitude - $2)) ASC
+        LIMIT 1
+        "#,
+    )
+    .bind(lat)
+    .bind(lon)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(found) = nearby {
+        return Ok(found);
+    }
+
+    let global: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT timezone
+        FROM locations
+        ORDER BY ((latitude - $1) * (latitude - $1) + (longitude - $2) * (longitude - $2)) ASC
+        LIMIT 1
+        "#,
+    )
+    .bind(lat)
+    .bind(lon)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(global.unwrap_or_else(|| "UTC".to_string()))
+}
+
+fn country_name_to_iso(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "philippines" => Some("PH"),
+        "united states" | "united states of america" | "usa" => Some("US"),
+        "united kingdom" | "uk" | "great britain" => Some("GB"),
+        "canada" => Some("CA"),
+        "australia" => Some("AU"),
+        "india" => Some("IN"),
+        "japan" => Some("JP"),
+        "germany" => Some("DE"),
+        "france" => Some("FR"),
+        "spain" => Some("ES"),
+        "italy" => Some("IT"),
+        "brazil" => Some("BR"),
+        "mexico" => Some("MX"),
+        "singapore" => Some("SG"),
+        "south korea" | "korea" => Some("KR"),
+        "indonesia" => Some("ID"),
+        "malaysia" => Some("MY"),
+        "thailand" => Some("TH"),
+        "vietnam" => Some("VN"),
+        "new zealand" => Some("NZ"),
+        "netherlands" => Some("NL"),
+        "switzerland" => Some("CH"),
+        "norway" => Some("NO"),
+        "sweden" => Some("SE"),
+        "ireland" => Some("IE"),
+        "south africa" => Some("ZA"),
+        "united arab emirates" | "uae" => Some("AE"),
+        "saudi arabia" => Some("SA"),
+        "china" => Some("CN"),
+        "taiwan" => Some("TW"),
+        "hong kong" => Some("HK"),
+        "poland" => Some("PL"),
+        "portugal" => Some("PT"),
+        "argentina" => Some("AR"),
+        "colombia" => Some("CO"),
+        "chile" => Some("CL"),
+        "peru" => Some("PE"),
+        "russia" => Some("RU"),
+        "turkey" => Some("TR"),
+        "greece" => Some("GR"),
+        "austria" => Some("AT"),
+        "belgium" => Some("BE"),
+        "denmark" => Some("DK"),
+        "finland" => Some("FI"),
+        "czechia" | "czech republic" => Some("CZ"),
+        "israel" => Some("IL"),
+        "egypt" => Some("EG"),
+        "nigeria" => Some("NG"),
+        "kenya" => Some("KE"),
+        "pakistan" => Some("PK"),
+        "bangladesh" => Some("BD"),
+        "nepal" => Some("NP"),
+        "sri lanka" => Some("LK"),
+        _ => None,
+    }
+}
+
+/// Parse optional trailing `", CC"` ISO-3166 alpha-2 code or common full country name from an
+/// autocomplete query (e.g. `"Paris, US"`, `"Manila, Philippines"`).
 fn parse_query_and_country(raw: &str) -> (&str, Option<String>) {
     let trimmed = raw.trim();
     if let Some((city, rest)) = trimmed.rsplit_once(',') {
         let cc = rest.trim();
         if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_alphabetic()) {
             return (city.trim(), Some(cc.to_ascii_uppercase()));
+        }
+        if let Some(iso) = country_name_to_iso(cc) {
+            return (city.trim(), Some(iso.to_string()));
         }
     }
     (trimmed, None)
@@ -427,7 +645,19 @@ mod tests {
         assert_eq!(parse_query_and_country("Zürich"), ("Zürich", None));
         assert_eq!(
             parse_query_and_country("New York, USA"),
-            ("New York, USA", None)
+            ("New York", Some("US".to_string()))
+        );
+        assert_eq!(
+            parse_query_and_country("Manila, Philippines"),
+            ("Manila", Some("PH".to_string()))
+        );
+        assert_eq!(
+            parse_query_and_country("London, United Kingdom"),
+            ("London", Some("GB".to_string()))
+        );
+        assert_eq!(
+            parse_query_and_country("San Andres, Catanduanes"),
+            ("San Andres, Catanduanes", None)
         );
     }
 }

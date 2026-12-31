@@ -71,6 +71,9 @@ export interface LocationRecord {
   longitude: number;
   timezone: string;
   population: number;
+  region_name?: string;
+  country_name?: string;
+  source?: string;
 }
 
 export interface LocationSearchResponse {

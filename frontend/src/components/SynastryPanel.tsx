@@ -23,6 +23,7 @@ import {
   parseCoordinate,
   parseCoordinatePair,
 } from '../utils/coordinates';
+import { formatLocationLabel, formatLocationSubline } from '../utils/locationFormat';
 import { ASPECT_COLORS, ASPECT_GLYPHS, POINT_GLYPHS } from '../wheel/geometry';
 import { downloadSynastryShareCard } from '../utils/shareCards';
 import type { PartnerBFormState } from '../utils/partnerState';
@@ -224,9 +225,8 @@ export function SynastryPanel({
   };
 
   const selectSuggestion = (loc: LocationRecord) => {
-    const label = [loc.name, loc.admin1_code, loc.country_code].filter(Boolean).join(', ');
     patchPartnerB({
-      cityQuery: label,
+      cityQuery: formatLocationLabel(loc),
       latitude: loc.latitude.toFixed(4),
       longitude: loc.longitude.toFixed(4),
       timezone: loc.timezone,
@@ -518,8 +518,7 @@ export function SynastryPanel({
                   >
                     <strong>{loc.name}</strong>
                     <span className="muted">
-                      {[loc.admin1_code, loc.country_code].filter(Boolean).join(', ')} ·{' '}
-                      {loc.timezone}
+                      {[formatLocationSubline(loc), loc.timezone].filter(Boolean).join(' · ')}
                     </span>
                   </li>
                 ))}

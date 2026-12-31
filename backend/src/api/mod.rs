@@ -50,7 +50,10 @@ use crate::astrology::transits::{
 use crate::astrology::{
     ChartError, NatalChart, NatalChartOptions, NatalChartRequest, compute_natal_chart,
 };
-use crate::db::{LocationRecord, check_health, search_locations};
+use crate::db::{
+    LocationRecord, check_health, geocoder::search_photon_fallback,
+    search_locations_with_match_info,
+};
 use crate::ephemeris::{
     EphemerisEngine, EphemerisError, EphemerisStatus, NatalHouseSystem, PolarHouseFallback,
     ZodiacMode,
@@ -680,17 +683,45 @@ async fn search_locations_handler(
     }
 
     let limit = params.limit.unwrap_or(10);
-    let locations = search_locations(&state.pool, trimmed, limit)
-        .await
-        .map_err(|err| {
-            ApiError::internal("database_error", format!("Location search failed: {err}"))
-        })?;
+    let clamped_limit = limit.clamp(1, 25) as usize;
+    let (mut locations, strong_local_match) =
+        search_locations_with_match_info(&state.pool, trimmed, limit)
+            .await
+            .map_err(|err| {
+                ApiError::internal("database_error", format!("Location search failed: {err}"))
+            })?;
+
+    let mut used_osm = false;
+    if !strong_local_match && char_len >= 3 {
+        let osm_hits =
+            search_photon_fallback(&state.pool, trimmed, limit.clamp(1, 8) as usize).await;
+        if !osm_hits.is_empty() {
+            used_osm = true;
+            let mut merged: Vec<LocationRecord> = Vec::with_capacity(clamped_limit);
+            let mut seen = std::collections::HashSet::new();
+            for rec in osm_hits.into_iter().chain(locations) {
+                let key = (rec.name.to_lowercase(), rec.country_code.clone());
+                if seen.insert(key) {
+                    merged.push(rec);
+                    if merged.len() >= clamped_limit {
+                        break;
+                    }
+                }
+            }
+            locations = merged;
+        }
+    }
+
+    let attribution = if used_osm {
+        "Geographic data from GeoNames (https://www.geonames.org/, CC-BY 4.0) and OpenStreetMap via Photon (ODbL)."
+    } else {
+        "Geographic data from GeoNames (https://www.geonames.org/) under CC-BY 4.0."
+    };
 
     Ok(Json(LocationSearchResponse {
         query: trimmed.to_string(),
         count: locations.len(),
-        attribution: "Geographic data from GeoNames (https://www.geonames.org/) under CC-BY 4.0."
-            .to_string(),
+        attribution: attribution.to_string(),
         locations,
     }))
 }

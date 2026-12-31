@@ -22,6 +22,7 @@ import {
   parseCoordinate,
   parseCoordinatePair,
 } from '../utils/coordinates';
+import { formatLocationLabel, formatLocationSubline } from '../utils/locationFormat';
 import { downloadChartPng, downloadChartSvg } from '../utils/export';
 import { ChartTables } from './ChartTables';
 import { MarkdownProse } from './MarkdownProse';
@@ -207,9 +208,8 @@ export function CompositePanel({
   };
 
   const selectSuggestion = (loc: LocationRecord) => {
-    const label = [loc.name, loc.admin1_code, loc.country_code].filter(Boolean).join(', ');
     patchPartnerB({
-      cityQuery: label,
+      cityQuery: formatLocationLabel(loc),
       latitude: loc.latitude.toFixed(4),
       longitude: loc.longitude.toFixed(4),
       timezone: loc.timezone,
@@ -487,8 +487,7 @@ export function CompositePanel({
                   >
                     <strong>{loc.name}</strong>
                     <span className="muted">
-                      {[loc.admin1_code, loc.country_code].filter(Boolean).join(', ')} ·{' '}
-                      {loc.timezone}
+                      {[formatLocationSubline(loc), loc.timezone].filter(Boolean).join(' · ')}
                     </span>
                   </li>
                 ))}

@@ -22,6 +22,7 @@ import {
   parseCoordinate,
   parseCoordinatePair,
 } from '../utils/coordinates';
+import { formatLocationLabel, formatLocationSubline } from '../utils/locationFormat';
 import { ASPECT_COLORS, ASPECT_GLYPHS, POINT_GLYPHS } from '../wheel/geometry';
 import { MarkdownProse } from './MarkdownProse';
 import { SaasGateBanner } from './SaasGateBanner';
@@ -115,8 +116,7 @@ export function SolarReturnPanel({
   };
 
   const selectCity = (loc: LocationRecord) => {
-    const label = [loc.name, loc.admin1_code, loc.country_code].filter(Boolean).join(', ');
-    setCityQuery(label);
+    setCityQuery(formatLocationLabel(loc));
     setRelocLat(loc.latitude.toFixed(4));
     setRelocLon(loc.longitude.toFixed(4));
     setRelocTz(loc.timezone);
@@ -372,8 +372,7 @@ export function SolarReturnPanel({
                     >
                       <strong>{loc.name}</strong>
                       <span className="muted">
-                        {[loc.admin1_code, loc.country_code].filter(Boolean).join(', ')} ·{' '}
-                        {loc.timezone}
+                        {[formatLocationSubline(loc), loc.timezone].filter(Boolean).join(' · ')}
                       </span>
                     </li>
                   ))}
