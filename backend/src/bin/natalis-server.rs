@@ -151,7 +151,7 @@ async fn run() -> Result<(), String> {
     info!(
         billing_checkout_configured = billing.is_checkout_configured(),
         billing_webhook_configured = billing.is_webhook_configured(),
-        "initialized Creem billing config"
+        "initialized Dodo Payments billing config"
     );
 
     let alerts = load_alerts_config_from_env()?;
@@ -336,18 +336,19 @@ fn load_llm_config_from_env() -> Result<LlmConfig, String> {
 }
 
 fn load_billing_config_from_env() -> BillingConfig {
-    let default_success_url = non_empty_env("LLM_SITE_URL")
+    let default_return_url = non_empty_env("LLM_SITE_URL")
         .or_else(|| non_empty_env("CORS_ALLOWED_ORIGIN"))
         .map(|origin| format!("{}/?billing=success", origin.trim_end_matches('/')));
 
     BillingConfig {
-        api_key: non_empty_env("CREEM_API_KEY"),
-        webhook_secret: non_empty_env("CREEM_WEBHOOK_SECRET"),
-        api_base_url: non_empty_env("CREEM_API_BASE_URL"),
-        success_url: non_empty_env("CREEM_SUCCESS_URL").or(default_success_url),
-        pro_monthly_product_id: non_empty_env("CREEM_PRODUCT_PRO_MONTHLY"),
-        pro_yearly_product_id: non_empty_env("CREEM_PRODUCT_PRO_YEARLY"),
-        chart_pass_product_id: non_empty_env("CREEM_PRODUCT_CHART_PASS"),
+        api_key: non_empty_env("DODO_PAYMENTS_API_KEY"),
+        webhook_secret: non_empty_env("DODO_PAYMENTS_WEBHOOK_SECRET"),
+        environment: non_empty_env("DODO_PAYMENTS_ENVIRONMENT"),
+        api_base_url: non_empty_env("DODO_PAYMENTS_API_BASE_URL"),
+        return_url: non_empty_env("DODO_PAYMENTS_RETURN_URL").or(default_return_url),
+        pro_monthly_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_PRO_MONTHLY"),
+        pro_yearly_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_PRO_YEARLY"),
+        chart_pass_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_CHART_PASS"),
     }
 }
 

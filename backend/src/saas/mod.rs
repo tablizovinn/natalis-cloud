@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! SaaS account authentication, PostgreSQL cloud chart vault, reading cache,
-//! Free/Pro/Chart-Pass quota enforcement (Phase 2A), and Creem billing (Phase 3).
+//! Free/Pro/Chart-Pass quota enforcement (Phase 2A), and Dodo Payments billing (Phase 3).
 
 pub mod alerts;
 pub mod auth;
@@ -25,10 +25,10 @@ pub use auth::{
 };
 pub use billing::{
     BillingConfig, BillingError, BillingPlanInfo, CHART_PASS_ASK_CREDITS,
-    CHART_PASS_REPORT_CREDITS, DEFAULT_CREEM_LIVE_API_URL, DEFAULT_CREEM_TEST_API_URL,
-    SubscriptionSummary, WebhookOutcome, build_plans_catalog, create_creem_checkout_session,
-    create_creem_portal_session, get_latest_subscription, get_latest_subscription_customer_id,
-    process_creem_webhook, verify_creem_signature,
+    CHART_PASS_REPORT_CREDITS, DEFAULT_DODO_LIVE_API_URL, DEFAULT_DODO_TEST_API_URL,
+    SubscriptionSummary, WEBHOOK_TIMESTAMP_TOLERANCE_SECS, WebhookOutcome, build_plans_catalog,
+    create_dodo_checkout_session, create_dodo_portal_session, get_latest_subscription,
+    get_latest_subscription_customer_id, process_dodo_webhook, verify_dodo_signature,
 };
 pub use oauth::{
     DEFAULT_GOOGLE_AUTH_URL, DEFAULT_GOOGLE_TOKEN_URL, DEFAULT_GOOGLE_USERINFO_URL,

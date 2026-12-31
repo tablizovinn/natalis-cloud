@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const MOCK_STATS_URL = process.env.MOCK_OPENROUTER_STATS_URL ?? 'http://127.0.0.1:18089/stats';
 const E2E_WEBHOOK_SECRET =
-  process.env.E2E_WEBHOOK_SECRET ?? 'e2e-ls-webhook-secret-0123456789';
+  process.env.E2E_WEBHOOK_SECRET ?? 'whsec_ZDJlLWRvZG8td2ViaG9vay1zZWNyZXQtMDEyMzQ1Njc4OQ==';
 
 async function selectBenchmarkPreset(page: Page, presetName: string) {
   await page.getByRole('button', { name: /Benchmarks/i }).click();
@@ -183,7 +183,7 @@ test.describe('Natalis Cloud Phase 2 SaaS E2E (Auth, Cloud Vault, Quotas, Cache 
     await qaPanel.getByRole('button', { name: 'Ask' }).click();
     await expect(qaPanel.locator('.saas-gate-banner')).toContainText('Monthly Quota Reached');
 
-    // 6. Phase 3 Creem checkout creation + HMAC-signed webhook upgrade (FREE -> PRO live) + portal link
+    // 6. Phase 3 Dodo Payments checkout creation + Standard Webhooks upgrade (FREE -> PRO live) + portal link
     await page.locator('.account-pill').click();
     await expect(page.getByRole('button', { name: /Choose Monthly/i })).toBeEnabled();
     await expect(page.getByRole('button', { name: /Choose Yearly/i })).toBeEnabled();
@@ -199,28 +199,37 @@ test.describe('Natalis Cloud Phase 2 SaaS E2E (Auth, Cloud Vault, Quotas, Cache 
       return { ok: resp.ok, body: (await resp.json()) as { checkout_url?: string } };
     });
     expect(checkoutResult.ok).toBe(true);
-    expect(checkoutResult.body.checkout_url).toContain('checkout.creem.io/test/');
+    expect(checkoutResult.body.checkout_url).toContain('test.checkout.dodopayments.com/session/');
 
     const baseUrl = new URL(page.url()).origin;
+    const webhookId = `msg_e2e_${Date.now()}`;
+    const webhookTimestamp = String(Math.floor(Date.now() / 1000));
     const webhookBody = JSON.stringify({
-      id: `evt_e2e_${Date.now()}`,
-      eventType: 'subscription.active',
-      object: {
-        id: `sub_e2e_${Date.now()}`,
+      type: 'subscription.active',
+      data: {
+        subscription_id: `sub_e2e_${Date.now()}`,
         status: 'active',
         customer: {
-          id: `cust_e2e_${Date.now()}`,
+          customer_id: `cus_e2e_${Date.now()}`,
           email: uniqueEmail,
         },
-        product: { id: 'prod_e2e_pro_monthly' },
-        current_period_end_date: '2027-01-31T00:00:00.000Z',
+        product_id: 'pdt_e2e_pro_monthly',
+        next_billing_date: '2027-01-31T00:00:00.000Z',
         metadata: { plan: 'pro_monthly' },
       },
     });
-    const sig = createHmac('sha256', E2E_WEBHOOK_SECRET).update(webhookBody).digest('hex');
+    const secretBytes = Buffer.from(E2E_WEBHOOK_SECRET.replace(/^whsec_/, ''), 'base64');
+    const sig = createHmac('sha256', secretBytes)
+      .update(`${webhookId}.${webhookTimestamp}.${webhookBody}`)
+      .digest('base64');
     const webhookResp = await fetch(`${baseUrl}/api/v1/billing/webhook`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'creem-signature': sig },
+      headers: {
+        'Content-Type': 'application/json',
+        'webhook-id': webhookId,
+        'webhook-timestamp': webhookTimestamp,
+        'webhook-signature': `v1,${sig}`,
+      },
       body: webhookBody,
     });
     expect(webhookResp.ok).toBe(true);
@@ -237,7 +246,9 @@ test.describe('Natalis Cloud Phase 2 SaaS E2E (Auth, Cloud Vault, Quotas, Cache 
       return { ok: resp.ok, body: (await resp.json()) as { customer_portal_url?: string } };
     });
     expect(portalResult.ok).toBe(true);
-    expect(portalResult.body.customer_portal_url).toBe('https://creem.io/portal/mock-e2e-token');
+    expect(portalResult.body.customer_portal_url).toBe(
+      'https://customer.dodopayments.com/portal/mock-e2e-token',
+    );
 
     // 7. Sign Out & Guest Local fallback
     await page.getByRole('button', { name: 'Sign Out' }).click();

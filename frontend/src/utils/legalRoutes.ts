@@ -101,7 +101,7 @@ export const LEGAL_ROUTES: readonly LegalRouteConfig[] = [
         heading: '2. Third-Party Sub-Processors',
         paragraphs: [
           'OpenRouter (and upstream model providers such as DeepSeek and Anthropic): processes computed astronomical chart JSON and user Q&A prompts to stream AI readings.',
-          'Creem: operates as our Merchant of Record for payments, invoicing, and global sales tax/VAT remittance. Natalis never sees or stores payment card numbers.',
+          'Dodo Payments: operates as our Merchant of Record for payments, invoicing, and global sales tax/VAT remittance. Natalis never sees or stores payment card numbers.',
           'Cloudflare: provides DNS, HTTPS edge proxy, DDoS protection, and Turnstile human verification on free signups.',
           'Resend: delivers Weekly Peak Transit email digests to Pro subscribers who explicitly opt in. Every email includes a 1-click unsubscribe link.',
           'Cloud Hosting Provider (e.g., Hetzner, Fly.io, or Railway): hosts the Natalis application server and encrypted PostgreSQL database.',
@@ -138,7 +138,7 @@ export const LEGAL_ROUTES: readonly LegalRouteConfig[] = [
       {
         heading: '1. Merchant of Record',
         paragraphs: [
-          'All paid orders on Natalis are processed by Creem as our Merchant of Record. Creem handles payment processing, receipts, invoices, and applicable VAT/sales taxes worldwide.',
+          'All paid orders on Natalis are processed by Dodo Payments as our Merchant of Record. Dodo Payments handles payment processing, receipts, invoices, and applicable VAT/sales taxes worldwide.',
         ],
       },
       {
@@ -150,14 +150,14 @@ export const LEGAL_ROUTES: readonly LegalRouteConfig[] = [
       {
         heading: '3. Refund Eligibility',
         paragraphs: [
-          `If you experience a billing error, duplicate charge, or unresolvable technical outage within 14 days of purchase, email ${LEGAL_SUPPORT_EMAIL} with your order receipt for a prompt review and refund via Creem.`,
+          `If you experience a billing error, duplicate charge, or unresolvable technical outage within 14 days of purchase, email ${LEGAL_SUPPORT_EMAIL} with your order receipt for a prompt review and refund via Dodo Payments.`,
           'One-Time Chart Pass credits ($4.99) grant immediate digital AI compute. Once AI reading or Q&A credits have been consumed, those consumed credits are non-refundable except where required by mandatory local consumer protection laws.',
         ],
       },
       {
         heading: '4. Disputes & Chargebacks',
         paragraphs: [
-          `Please reach out to ${LEGAL_SUPPORT_EMAIL} before opening a bank or card chargeback. We respond within 2 business days and resolve valid refund requests directly through Creem.`,
+          `Please reach out to ${LEGAL_SUPPORT_EMAIL} before opening a bank or card chargeback. We respond within 2 business days and resolve valid refund requests directly through Dodo Payments.`,
         ],
       },
     ],

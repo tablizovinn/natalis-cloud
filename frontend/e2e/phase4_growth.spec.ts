@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const E2E_WEBHOOK_SECRET =
-  process.env.E2E_WEBHOOK_SECRET ?? 'e2e-ls-webhook-secret-0123456789';
+  process.env.E2E_WEBHOOK_SECRET ?? 'whsec_ZDJlLWRvZG8td2ViaG9vay1zZWNyZXQtMDEyMzQ1Njc4OQ==';
 
 test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
   test('loads all 4 SEO calculator landing routes with tailored titles and pre-configured modes', async ({
@@ -89,27 +89,36 @@ test.describe('Natalis Cloud Phase 4 Growth & Retention E2E', () => {
     await page.locator('.vault-save-row').getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('.vault-chip-load', { hasText: 'Alert Test Chart' })).toBeVisible();
 
-    // Upgrade to Pro via signed Creem webhook
+    // Upgrade to Pro via signed Dodo Payments webhook
     const baseUrl = new URL(page.url()).origin;
+    const webhookId = `msg_alert_${Date.now()}`;
+    const webhookTimestamp = String(Math.floor(Date.now() / 1000));
     const webhookBody = JSON.stringify({
-      id: `evt_alert_${Date.now()}`,
-      eventType: 'subscription.active',
-      object: {
-        id: `sub_alert_${Date.now()}`,
+      type: 'subscription.active',
+      data: {
+        subscription_id: `sub_alert_${Date.now()}`,
         status: 'active',
         customer: {
-          id: `cust_alert_${Date.now()}`,
+          customer_id: `cus_alert_${Date.now()}`,
           email: uniqueEmail,
         },
-        product: { id: 'prod_e2e_pro_monthly' },
-        current_period_end_date: '2027-01-31T00:00:00.000Z',
+        product_id: 'pdt_e2e_pro_monthly',
+        next_billing_date: '2027-01-31T00:00:00.000Z',
         metadata: { plan: 'pro_monthly' },
       },
     });
-    const sig = createHmac('sha256', E2E_WEBHOOK_SECRET).update(webhookBody).digest('hex');
+    const secretBytes = Buffer.from(E2E_WEBHOOK_SECRET.replace(/^whsec_/, ''), 'base64');
+    const sig = createHmac('sha256', secretBytes)
+      .update(`${webhookId}.${webhookTimestamp}.${webhookBody}`)
+      .digest('base64');
     const resp = await fetch(`${baseUrl}/api/v1/billing/webhook`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'creem-signature': sig },
+      headers: {
+        'Content-Type': 'application/json',
+        'webhook-id': webhookId,
+        'webhook-timestamp': webhookTimestamp,
+        'webhook-signature': `v1,${sig}`,
+      },
       body: webhookBody,
     });
     expect(resp.ok).toBe(true);

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! HTTP handlers for Phase 3 Creem (`creem.io`) billing endpoints:
+//! HTTP handlers for Phase 3 Dodo Payments (`dodopayments.com`) billing endpoints:
 //! - `GET  /api/v1/billing/plans`    — Public plan catalog & user subscription summary
-//! - `POST /api/v1/billing/checkout` — Authenticated Creem checkout session creator
-//! - `POST /api/v1/billing/portal`   — Authenticated Creem customer billing portal link creator
-//! - `POST /api/v1/billing/webhook`  — Constant-time HMAC-SHA256 `creem-signature` webhook handler
+//! - `POST /api/v1/billing/checkout` — Authenticated Dodo Payments checkout session creator
+//! - `POST /api/v1/billing/portal`   — Authenticated Dodo Payments customer billing portal link creator
+//! - `POST /api/v1/billing/webhook`  — Standard Webhooks HMAC-SHA256 handler
 
 use crate::api::saas::{AuthRuntime, require_user, resolve_optional_user};
 use crate::api::{ApiError, AppState};
 use crate::saas::billing::{
     BillingConfig, BillingError, BillingPlanInfo, SubscriptionSummary, build_plans_catalog,
-    create_creem_checkout_session, create_creem_portal_session, get_latest_subscription,
-    get_latest_subscription_customer_id, process_creem_webhook, verify_creem_signature,
+    create_dodo_checkout_session, create_dodo_portal_session, get_latest_subscription,
+    get_latest_subscription_customer_id, process_dodo_webhook, verify_dodo_signature,
 };
 use axum::Json;
 use axum::body::Bytes;
@@ -95,7 +95,7 @@ pub async fn billing_plans_handler(
     }))
 }
 
-/// `POST /api/v1/billing/checkout` — Creates a Creem hosted checkout session for the signed-in user.
+/// `POST /api/v1/billing/checkout` — Creates a Dodo Payments hosted checkout session for the signed-in user.
 pub async fn billing_checkout_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
@@ -105,14 +105,14 @@ pub async fn billing_checkout_handler(
 ) -> Result<Json<CheckoutResponse>, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
     let checkout_url =
-        create_creem_checkout_session(&billing_rt.http, &billing_rt.config, &user, &payload.plan)
+        create_dodo_checkout_session(&billing_rt.http, &billing_rt.config, &user, &payload.plan)
             .await
             .map_err(map_billing_error)?;
 
     Ok(Json(CheckoutResponse { checkout_url }))
 }
 
-/// `POST /api/v1/billing/portal` — Generates a fresh passwordless Creem billing portal link.
+/// `POST /api/v1/billing/portal` — Generates a fresh passwordless Dodo Payments billing portal link.
 pub async fn billing_portal_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
@@ -132,7 +132,7 @@ pub async fn billing_portal_handler(
     };
 
     let customer_portal_url =
-        create_creem_portal_session(&billing_rt.http, &billing_rt.config, &cid)
+        create_dodo_portal_session(&billing_rt.http, &billing_rt.config, &cid)
             .await
             .map_err(map_billing_error)?;
 
@@ -141,9 +141,9 @@ pub async fn billing_portal_handler(
     }))
 }
 
-/// `POST /api/v1/billing/webhook` — Verifies Creem `creem-signature` HMAC-SHA256
+/// `POST /api/v1/billing/webhook` — Verifies Dodo Payments Standard Webhooks HMAC-SHA256
 /// and updates `subscriptions`, `users.tier`, and Chart Pass credits atomically.
-pub async fn creem_webhook_handler(
+pub async fn dodo_webhook_handler(
     State(state): State<AppState>,
     Extension(billing_rt): Extension<BillingRuntime>,
     headers: HeaderMap,
@@ -158,25 +158,33 @@ pub async fn creem_webhook_handler(
     else {
         return Err(ApiError::service_unavailable(
             "billing_not_configured",
-            "CREEM_WEBHOOK_SECRET is not configured on this server.",
+            "DODO_PAYMENTS_WEBHOOK_SECRET is not configured on this server.",
             None,
         ));
     };
 
+    let webhook_id = headers
+        .get("webhook-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let webhook_timestamp = headers
+        .get("webhook-timestamp")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let sig_header = headers
-        .get("creem-signature")
+        .get("webhook-signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
 
-    if !verify_creem_signature(secret, &body, sig_header) {
-        warn!("rejected Creem webhook with invalid or missing creem-signature");
+    if !verify_dodo_signature(secret, webhook_id, webhook_timestamp, &body, sig_header) {
+        warn!("rejected Dodo Payments webhook with invalid or missing signature headers");
         return Err(ApiError::unauthorized(
             "invalid_signature",
             "Invalid webhook signature.",
         ));
     }
 
-    let outcome = process_creem_webhook(&state.pool, &billing_rt.config, &body)
+    let outcome = process_dodo_webhook(&state.pool, &billing_rt.config, webhook_id, &body)
         .await
         .map_err(map_billing_error)?;
 
@@ -185,7 +193,7 @@ pub async fn creem_webhook_handler(
         applied = outcome.applied,
         duplicate = outcome.duplicate,
         detail = %outcome.detail,
-        "processed Creem webhook"
+        "processed Dodo Payments webhook"
     );
 
     Ok((
@@ -209,7 +217,7 @@ fn map_billing_error(err: BillingError) -> ApiError {
             ApiError::service_unavailable("billing_not_configured", msg, None)
         }
         BillingError::Upstream(msg) => {
-            warn!(error = %msg, "Creem upstream API error");
+            warn!(error = %msg, "Dodo Payments upstream API error");
             ApiError::bad_gateway(
                 "billing_upstream_error",
                 "Payment provider returned an error. Please try again shortly.",

@@ -108,7 +108,7 @@ function mockPlansFetch(
     if (url.includes('/api/v1/billing/checkout') && init?.method === 'POST') {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ checkout_url: 'https://checkout.creem.io/test/ch_123' }),
+          JSON.stringify({ checkout_url: 'https://test.checkout.dodopayments.com/session/cks_123' }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       );
@@ -116,7 +116,7 @@ function mockPlansFetch(
     if (url.includes('/api/v1/billing/portal') && init?.method === 'POST') {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ customer_portal_url: 'https://creem.io/portal/tok-xyz' }),
+          JSON.stringify({ customer_portal_url: 'https://customer.dodopayments.com/portal/tok-xyz' }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       );
@@ -244,7 +244,7 @@ describe('AuthModal', () => {
     );
   });
 
-  it('shows tier badge, monthly usage meters, Creem checkout buttons, and signs out cleanly', async () => {
+  it('shows tier badge, monthly usage meters, Dodo Payments checkout buttons, and signs out cleanly', async () => {
     const user = userEvent.setup();
     const fetchMock = mockPlansFetch();
     vi.stubGlobal('fetch', fetchMock);
@@ -278,7 +278,7 @@ describe('AuthModal', () => {
 
     await user.click(monthlyBtn);
     await waitFor(() => {
-      expect(onExternalRedirect).toHaveBeenCalledWith('https://checkout.creem.io/test/ch_123');
+      expect(onExternalRedirect).toHaveBeenCalledWith('https://test.checkout.dodopayments.com/session/cks_123');
     });
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/billing/checkout',
@@ -297,7 +297,7 @@ describe('AuthModal', () => {
     });
   });
 
-  it('opens dynamic Creem billing portal for active Pro subscribers', async () => {
+  it('opens dynamic Dodo Payments billing portal for active Pro subscribers', async () => {
     const user = userEvent.setup();
     const fetchMock = mockPlansFetch({
       configured: true,
@@ -341,7 +341,7 @@ describe('AuthModal', () => {
     await user.click(portalBtn);
 
     await waitFor(() => {
-      expect(onExternalRedirect).toHaveBeenCalledWith('https://creem.io/portal/tok-xyz');
+      expect(onExternalRedirect).toHaveBeenCalledWith('https://customer.dodopayments.com/portal/tok-xyz');
     });
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/billing/portal',

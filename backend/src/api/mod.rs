@@ -23,7 +23,7 @@ use crate::api::alerts::{
 };
 use crate::api::billing::{
     BillingRuntime, billing_checkout_handler, billing_plans_handler, billing_portal_handler,
-    creem_webhook_handler,
+    dodo_webhook_handler,
 };
 use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
@@ -115,7 +115,7 @@ pub struct ApiConfig {
     pub auth_required: bool,
     /// Session token signer/verifier for auth and vault routes.
     pub auth: AuthService,
-    /// Creem API key, product IDs, and webhook signing secret.
+    /// Dodo Payments API key, product IDs, and webhook signing secret.
     pub billing: BillingConfig,
     /// Resend email digest configuration for weekly Peak Transit alerts.
     pub alerts: AlertsConfig,
@@ -332,7 +332,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
 
     let mut router = Router::new()
         .route("/api/v1/health", get(health_handler))
-        .route("/api/v1/billing/webhook", post(creem_webhook_handler))
+        .route("/api/v1/billing/webhook", post(dodo_webhook_handler))
         .merge(math_routes)
         .merge(interpret_routes)
         .merge(saas_routes)

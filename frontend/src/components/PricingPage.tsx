@@ -179,7 +179,7 @@ export function PricingPage({
 
       <p className="pricing-footnote">
         Payments, invoicing, and global sales tax/VAT are handled securely by our Merchant of
-        Record, <strong>Creem</strong>. Subscriptions can be managed or canceled anytime from your
+        Record, <strong>Dodo Payments</strong>. Subscriptions can be managed or canceled anytime from your
         Account &amp; Billing portal. See our{' '}
         <a
           href="/legal/refunds"
