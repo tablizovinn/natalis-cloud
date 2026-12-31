@@ -245,6 +245,10 @@ code,
     grid-template-columns: 300px minmax(0, 1fr);
   }
 
+  .bento-sidebar {
+    position: static;
+  }
+
   .bento-right {
     grid-column: 1 / -1;
     display: grid;

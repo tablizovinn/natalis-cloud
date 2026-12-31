@@ -6,6 +6,7 @@
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#0b1120" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- SEO_HEAD_START -->
     <link rel="canonical" href="https://natalischart.com/" />
     <meta
       name="description"
@@ -22,7 +23,14 @@
       content="Sub-arcsecond Swiss Ephemeris (DE441) precision, Tropical & Sidereal (Lahiri) zodiacs, 5 house systems, interactive Bi-Wheel SVGs, and grounded AI readings across 6 astrology engines."
     />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://natalischart.com/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="NatalisChart — Precision Swiss Ephemeris DE441 Birth Chart & AI Astrology"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
       content="NatalisChart (Natalis) — Free Swiss Ephemeris Birth Chart & AI Astrology"
@@ -31,7 +39,9 @@
       name="twitter:description"
       content="Free DE441 birth chart calculator with Sidereal/Tropical zodiacs, 5 house systems, Synastry, Progressions, Solar Return, Composite, and printable AI PDF reports."
     />
+    <meta name="twitter:image" content="https://natalischart.com/og-card.png" />
     <title>NatalisChart (Natalis) — Free Swiss Ephemeris Birth Chart &amp; AI Astrology</title>
+    <!-- SEO_HEAD_END -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -41,6 +51,18 @@
             "name": "NatalisChart",
             "alternateName": ["Natalis", "Natalis Chart", "natalischart.com"],
             "url": "https://natalischart.com/"
+          },
+          {
+            "@type": "Organization",
+            "name": "NatalisChart",
+            "url": "https://natalischart.com/",
+            "logo": "https://natalischart.com/favicon.svg",
+            "sameAs": ["https://github.com/tablizovinn/natalis-cloud"],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "email": "natalis.support@gmail.com",
+              "contactType": "customer support"
+            }
           },
           {
             "@type": "SoftwareApplication",
@@ -131,6 +153,7 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- SEO_NOSCRIPT_START -->
     <noscript>
       <main>
         <h1>NatalisChart — Free Swiss Ephemeris Birth Chart &amp; AI Astrology</h1>
@@ -145,6 +168,9 @@
             <li><a href="/synastry-calculator">Synastry Compatibility Calculator</a></li>
             <li><a href="/sidereal-chart">Sidereal (Lahiri) Birth Chart</a></li>
             <li><a href="/solar-return-calculator">Solar Return Calculator</a></li>
+            <li><a href="/rising-sign-calculator">Rising Sign (Ascendant) Calculator</a></li>
+            <li><a href="/moon-sign-calculator">Moon Sign Calculator</a></li>
+            <li><a href="/big-three-calculator">Big Three (Sun, Moon &amp; Rising) Calculator</a></li>
             <li><a href="/pricing">Pricing</a></li>
             <li><a href="/legal/terms">Terms of Service</a></li>
             <li><a href="/legal/privacy">Privacy Policy</a></li>
@@ -154,6 +180,7 @@
         </nav>
       </main>
     </noscript>
+    <!-- SEO_NOSCRIPT_END -->
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

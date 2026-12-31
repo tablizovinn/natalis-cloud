@@ -5,6 +5,7 @@
 
 import type { AskEngine, NatalChart } from '../types/chart';
 import { extractBigThree } from '../utils/bigThreeCopy';
+import type { SeoRouteConfig } from '../utils/seoRoutes';
 
 interface WelcomeHeroStripProps {
   onFocusBirthForm: () => void;
@@ -272,14 +273,21 @@ const HOME_FAQS: ReadonlyArray<{ q: string; a: string }> = [
 ];
 
 interface HomeShowcaseSectionProps {
+  seoRoute?: SeoRouteConfig | null;
   onSelectEngine: (engine: AskEngine) => void;
   onNavigate: (path: string) => void;
 }
 
 export function HomeShowcaseSection({
+  seoRoute,
   onSelectEngine,
   onNavigate,
 }: HomeShowcaseSectionProps) {
+  const faqHeading = seoRoute
+    ? `${seoRoute.shortLabel} — Frequently Asked Questions`
+    : 'Frequently Asked Questions';
+  const faqItems = seoRoute ? seoRoute.faqs : HOME_FAQS;
+
   return (
     <div className="home-showcase no-print">
       <section className="card showcase-block" aria-labelledby="services-heading">
@@ -348,11 +356,11 @@ export function HomeShowcaseSection({
       <section className="card showcase-block" aria-labelledby="home-faq-heading">
         <div className="showcase-head">
           <span className="welcome-hero-eyebrow">FAQ</span>
-          <h3 id="home-faq-heading">Frequently Asked Questions</h3>
+          <h3 id="home-faq-heading">{faqHeading}</h3>
         </div>
 
         <div className="faq-list">
-          {HOME_FAQS.map((item) => (
+          {faqItems.map((item) => (
             <details key={item.q} className="faq-item">
               <summary>{item.q}</summary>
               <p>{item.a}</p>

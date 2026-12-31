@@ -1636,6 +1636,7 @@ export function App() {
             />
           )}
           <HomeShowcaseSection
+            seoRoute={seoRoute}
             onSelectEngine={(engine) => {
               handleEngineSwitch(engine);
               setActiveSection('chart');

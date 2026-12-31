@@ -24,5 +24,12 @@ describe('seoRoutes', () => {
     });
     expect(matchSeoRoute('/')).toBeNull();
     expect(matchSeoRoute('/unknown')).toBeNull();
+    for (const route of SEO_ROUTES) {
+      expect(route.faqs.length).toBeGreaterThanOrEqual(3);
+      for (const faq of route.faqs) {
+        expect(faq.q.trim().length).toBeGreaterThan(10);
+        expect(faq.a.trim().length).toBeGreaterThan(20);
+      }
+    }
   });
 });

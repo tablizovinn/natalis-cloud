@@ -17,6 +17,7 @@ pub mod alerts;
 pub mod billing;
 pub mod rate_limit;
 pub mod saas;
+pub mod seo;
 
 use crate::api::admin::{
     admin_billing_events_handler, admin_overview_handler, admin_user_action_handler,
@@ -81,7 +82,7 @@ use axum::extract::{ConnectInfo, Extension, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use jiff::civil::{Date, Time};
@@ -371,22 +372,30 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     if let Some(ref dist_dir) = config.frontend_dist {
         let index_file = dist_dir.join("index.html");
         if dist_dir.is_dir() && index_file.is_file() {
-            for spa_path in [
-                "/admin",
-                "/pricing",
-                "/free-birth-chart",
-                "/synastry-calculator",
-                "/sidereal-chart",
-                "/solar-return-calculator",
-                "/rising-sign-calculator",
-                "/moon-sign-calculator",
-                "/big-three-calculator",
-                "/legal/terms",
-                "/legal/privacy",
-                "/legal/refunds",
-                "/legal/disclaimer",
-            ] {
-                router = router.route_service(spa_path, ServeFile::new(&index_file));
+            // `/admin` is never SEO-indexed; serve the raw SPA shell directly.
+            router = router.route_service("/admin", ServeFile::new(&index_file));
+
+            // Server-inject unique `<title>`, `<meta>`, `<link rel="canonical">`, `og:image`,
+            // `FAQPage` JSON-LD, and `<noscript>` copy on all 12 indexable SPA routes so bots
+            // and social link previews never see generic homepage metadata.
+            match std::fs::read_to_string(&index_file) {
+                Ok(template) => {
+                    for meta in crate::api::seo::SEO_ROUTE_METAS {
+                        let html = Arc::new(crate::api::seo::render_seo_html(&template, meta));
+                        router = router.route(
+                            meta.path,
+                            get(move || {
+                                let html = Arc::clone(&html);
+                                async move { Html((*html).clone()) }
+                            }),
+                        );
+                    }
+                }
+                Err(_) => {
+                    for meta in crate::api::seo::SEO_ROUTE_METAS {
+                        router = router.route_service(meta.path, ServeFile::new(&index_file));
+                    }
+                }
             }
             let static_service =
                 ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_file));
