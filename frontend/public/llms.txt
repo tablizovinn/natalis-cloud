@@ -1,0 +1,32 @@
+# NatalisChart (Natalis)
+
+> Sub-arcsecond Swiss Ephemeris (DE441) astrology web application and AI birth chart interpreter at https://natalischart.com.
+
+NatalisChart (also known as Natalis) is a 100% automated, self-serve digital SaaS for astronomical birth chart calculation and AI-assisted interpretation strictly for educational and entertainment purposes.
+
+## Key Features
+- **Astronomical Precision:** Swiss Ephemeris DE441 planetary ephemeris with offline 237,860-city GeoNames atlas plus OpenStreetMap fallback for small towns and villages.
+- **Flexible Astrology Systems:** Tropical and Sidereal (Lahiri ayanamsa) zodiacs, 7 house systems (Placidus, Whole Sign, Equal, Koch, Porphyry, Campanus, Regiomontanus), minor aspects, true/mean nodes, and automatic geometric pattern detection (Grand Trine, T-Square, Grand Cross, Yod, Stellium).
+- **6 Chart Engines:** Natal Chart, Transits, Synastry Compatibility (Bi-Wheel), Secondary Progressions, Solar Return (with relocation), and Composite Midpoint charts.
+- **AI Readings & Exports:** Streamed multi-section AI interpretations, grounded chart Q&A, SVG/PNG chart exports, Markdown reports, shareable story cards, and printable full PDF reports.
+- **Cloud Vault & Alerts:** Cross-device saved chart vault and optional weekly exact (<= 1.0 deg) Peak Transit email digests.
+
+## Pricing
+- **Free ($0):** Unlimited Swiss Ephemeris DE441 charts across all 6 engines, 1 AI Visual Digest reading/month, 2 Chart Q&A questions/month, up to 2 Cloud Vault saved charts, SVG/PNG/Markdown exports.
+- **Natalis Pro Monthly ($9.99/month):** 60 full Deep Dive & Visual Digest AI readings/month, 200 grounded Chart Q&A messages/month, unlimited Cloud Vault saved charts, weekly Peak Transit email alerts, printable full PDF reports.
+- **Natalis Pro Yearly ($79/year):** Everything in Natalis Pro Monthly billed annually ($6.58/mo effective).
+- **One-Time Chart Pass ($4.99 once):** 3 full Deep Dive AI readings and 25 grounded Chart Q&A credits that never expire (no subscription).
+
+## Important Links
+- Homepage: https://natalischart.com/
+- Pricing: https://natalischart.com/pricing
+- Free Birth Chart Calculator: https://natalischart.com/free-birth-chart
+- Synastry Calculator: https://natalischart.com/synastry-calculator
+- Sidereal (Lahiri) Chart: https://natalischart.com/sidereal-chart
+- Solar Return Calculator: https://natalischart.com/solar-return-calculator
+- Terms of Service: https://natalischart.com/legal/terms
+- Privacy Policy: https://natalischart.com/legal/privacy
+- Refund Policy: https://natalischart.com/legal/refunds
+- Astrology & AI Disclaimer: https://natalischart.com/legal/disclaimer
+- Open-Source Backend (AGPL-3.0): https://github.com/tablizovinn/natalis-cloud
+- Support: natalis.support@gmail.com

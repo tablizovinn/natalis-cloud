@@ -18,7 +18,7 @@ export interface SeoRouteConfig {
 export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   {
     path: '/free-birth-chart',
-    title: 'Free Natal Birth Chart Calculator (Swiss Ephemeris DE441) — Natalis',
+    title: 'Free Natal Birth Chart Calculator (Swiss Ephemeris DE441) — NatalisChart',
     description:
       'Calculate an exact sub-arcsecond natal birth chart with 5 house systems, Tropical or Sidereal (Lahiri) zodiac, interactive SVG wheel, and grounded AI readings.',
     heading: 'Free Natal Birth Chart Calculator',
@@ -28,7 +28,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
   {
     path: '/synastry-calculator',
-    title: 'Free Synastry Compatibility Calculator & Bi-Wheel — Natalis',
+    title: 'Free Synastry Compatibility Calculator & Bi-Wheel — NatalisChart',
     description:
       'Compare two birth charts with a zero-overlap Bi-Wheel SVG, mutual house overlays, tightened synastry orbs, and double-whammy detection.',
     heading: 'Free Synastry Compatibility Calculator',
@@ -38,7 +38,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
   {
     path: '/sidereal-chart',
-    title: 'Free Sidereal (Lahiri) Birth Chart Calculator — Natalis',
+    title: 'Free Sidereal (Lahiri) Birth Chart Calculator — NatalisChart',
     description:
       'Generate a true Sidereal (Lahiri ayanamsa) Vedic-ready birth chart with exact degrees, house cusps, dignities, and aspect matrix.',
     heading: 'Free Sidereal (Lahiri) Birth Chart',
@@ -49,7 +49,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
   {
     path: '/solar-return-calculator',
-    title: 'Free Solar Return Chart Calculator (Sub-Arcsecond) — Natalis',
+    title: 'Free Solar Return Chart Calculator (Sub-Arcsecond) — NatalisChart',
     description:
       'Solve your exact birthday-to-birthday Solar Return instant to under 0.001 arcseconds with optional relocation city support.',
     heading: 'Free Solar Return Calculator',
@@ -59,24 +59,59 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
 ];
 
-export const DEFAULT_SEO_TITLE = 'Natalis — Precision Natal Birth Chart & Cloud AI Interpreter';
+export const SITE_ORIGIN = 'https://natalischart.com';
+export const DEFAULT_SEO_TITLE =
+  'NatalisChart (Natalis) — Free Swiss Ephemeris Birth Chart & AI Astrology';
 export const DEFAULT_SEO_DESCRIPTION =
-  'Sub-arcsecond Swiss Ephemeris (DE441) astrology platform with 6 engines, interactive Bi-Wheel SVGs, Cloud Chart Vault, and grounded AI readings.';
+  'NatalisChart (natalischart.com) — Free sub-arcsecond Swiss Ephemeris (DE441) birth chart calculator and AI astrology interpreter across Natal, Transits, Synastry, Progressions, Solar Return, and Composite charts.';
 
 export function matchSeoRoute(pathname: string): SeoRouteConfig | null {
   const clean = pathname.replace(/\/+$/, '') || '/';
   return SEO_ROUTES.find((r) => r.path === clean) ?? null;
 }
 
-export function applySeoDocumentMeta(route: SeoRouteConfig | null): void {
-  if (typeof document === 'undefined') return;
-  document.title = route ? route.title : DEFAULT_SEO_TITLE;
-  const content = route ? route.description : DEFAULT_SEO_DESCRIPTION;
-  let meta = document.querySelector('meta[name="description"]');
-  if (!meta) {
-    meta = document.createElement('meta');
-    meta.setAttribute('name', 'description');
-    document.head.appendChild(meta);
+function upsertMeta(selector: string, attrs: Record<string, string>): void {
+  let el = document.querySelector(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, v);
+    }
+    document.head.appendChild(el);
+    return;
   }
-  meta.setAttribute('content', content);
+  if ('content' in attrs) {
+    el.setAttribute('content', attrs.content);
+  }
+}
+
+export function applyDocumentMeta(title: string, description: string, path: string): void {
+  if (typeof document === 'undefined') return;
+  const cleanPath = path === '/' ? '/' : path.replace(/\/+$/, '');
+  const canonicalUrl = `${SITE_ORIGIN}${cleanPath}`;
+  document.title = title;
+
+  upsertMeta('meta[name="description"]', { name: 'description', content: description });
+  upsertMeta('meta[property="og:title"]', { property: 'og:title', content: title });
+  upsertMeta('meta[property="og:description"]', {
+    property: 'og:description',
+    content: description,
+  });
+  upsertMeta('meta[property="og:url"]', { property: 'og:url', content: canonicalUrl });
+
+  let canonical = document.querySelector('link[rel="canonical"]');
+  if (!canonical) {
+    canonical = document.createElement('link');
+    canonical.setAttribute('rel', 'canonical');
+    document.head.appendChild(canonical);
+  }
+  canonical.setAttribute('href', canonicalUrl);
+}
+
+export function applySeoDocumentMeta(route: SeoRouteConfig | null): void {
+  if (route) {
+    applyDocumentMeta(route.title, route.description, route.path);
+  } else {
+    applyDocumentMeta(DEFAULT_SEO_TITLE, DEFAULT_SEO_DESCRIPTION, '/');
+  }
 }

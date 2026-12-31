@@ -44,6 +44,7 @@ import {
 import { downloadNatalShareCard } from './utils/shareCards';
 import {
   SEO_ROUTES,
+  applyDocumentMeta,
   applySeoDocumentMeta,
   matchSeoRoute,
   type SeoRouteConfig,
@@ -424,16 +425,10 @@ export function App() {
     if (legalRoute) {
       applyLegalDocumentMeta(legalRoute);
     } else if (pricingRoute) {
-      document.title = 'Pricing — Natalis';
-      let meta = document.querySelector('meta[name="description"]');
-      if (!meta) {
-        meta = document.createElement('meta');
-        meta.setAttribute('name', 'description');
-        document.head.appendChild(meta);
-      }
-      meta.setAttribute(
-        'content',
-        'Transparent pricing for Natalis: Free Swiss Ephemeris birth chart calculator, Natalis Pro ($9.99/mo or $79/yr), and $4.99 One-Time Chart Pass.',
+      applyDocumentMeta(
+        'Pricing — NatalisChart',
+        'Transparent pricing for NatalisChart (natalischart.com): Free Swiss Ephemeris birth chart calculator, Natalis Pro ($9.99/mo or $79/yr), and $4.99 One-Time Chart Pass.',
+        '/pricing',
       );
     } else {
       applySeoDocumentMeta(seoRoute);

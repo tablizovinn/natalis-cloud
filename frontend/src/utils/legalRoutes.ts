@@ -3,6 +3,8 @@
 //! Legal & compliance pages served cleanly at HTTP 200 under `/legal/*`.
 //! Customize the top constants below before activating live paid checkout.
 
+import { applyDocumentMeta } from './seoRoutes';
+
 export const LEGAL_BUSINESS_NAME = 'Natalis';
 export const LEGAL_SUPPORT_EMAIL = 'natalis.support@gmail.com';
 export const LEGAL_GOVERNING_LAW = 'Republic of the Philippines';
@@ -199,13 +201,5 @@ export function matchLegalRoute(pathname: string): LegalRouteConfig | null {
 }
 
 export function applyLegalDocumentMeta(route: LegalRouteConfig): void {
-  if (typeof document === 'undefined') return;
-  document.title = route.title;
-  let meta = document.querySelector('meta[name="description"]');
-  if (!meta) {
-    meta = document.createElement('meta');
-    meta.setAttribute('name', 'description');
-    document.head.appendChild(meta);
-  }
-  meta.setAttribute('content', route.description);
+  applyDocumentMeta(route.title, route.description, route.path);
 }

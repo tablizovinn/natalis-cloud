@@ -527,10 +527,10 @@ button:focus-visible,
   width: 100%;
 }
 
-.location-input-box input {
+.field .location-input-box input[type='text'] {
   width: 100%;
-  padding-left: 2.05rem;
-  padding-right: 2rem;
+  padding-left: 2.15rem;
+  padding-right: 2.15rem;
 }
 
 .location-input-pin {
