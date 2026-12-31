@@ -29,16 +29,17 @@ WORKDIR /app
 COPY --from=backend-builder /build/backend/target/release/natalis-server /usr/local/bin/natalis-server
 COPY --from=backend-builder /build/backend/target/release/natalis-cli /usr/local/bin/natalis-cli
 COPY --from=frontend-builder /build/frontend/dist /app/frontend/dist
-RUN mkdir -p /app/ephe && chown -R natalis:natalis /app
+COPY ephe/ /app/ephe/
+RUN chown -R natalis:natalis /app
 
 USER natalis
 ENV EPHE_PATH=/app/ephe \
     FRONTEND_DIST=/app/frontend/dist \
-    BIND_ADDR=0.0.0.0:3000
+    PORT=3000
 
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:3000/api/v1/health || exit 1
+    CMD sh -c 'curl -fsS "http://127.0.0.1:${PORT:-3000}/api/v1/health" || exit 1'
 
 ENTRYPOINT ["/usr/local/bin/natalis-server"]

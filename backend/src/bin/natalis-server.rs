@@ -52,10 +52,12 @@ async fn run() -> Result<(), String> {
     let database_url = std::env::var("DATABASE_URL")
         .map_err(|_| "DATABASE_URL environment variable is required".to_string())?;
     let llm_config = load_llm_config_from_env()?;
-    let bind_addr: SocketAddr = std::env::var("BIND_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:3000".to_string())
+    let bind_raw = non_empty_env("BIND_ADDR")
+        .or_else(|| non_empty_env("PORT").map(|p| format!("0.0.0.0:{p}")))
+        .unwrap_or_else(|| "127.0.0.1:3000".to_string());
+    let bind_addr: SocketAddr = bind_raw
         .parse()
-        .map_err(|e| format!("invalid BIND_ADDR: {e}"))?;
+        .map_err(|e| format!("invalid BIND_ADDR/PORT '{bind_raw}': {e}"))?;
     let cors_allowed_origin = std::env::var("CORS_ALLOWED_ORIGIN")
         .unwrap_or_else(|_| "http://localhost:5173".to_string());
     let frontend_dist = std::env::var("FRONTEND_DIST")

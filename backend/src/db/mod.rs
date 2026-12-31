@@ -2,8 +2,9 @@
 
 //! Native PostgreSQL persistence layer and offline GeoNames `cities500` atlas (FR-001).
 //!
-//! Uses compile-time checked parameterized queries (`sqlx::query!` / `sqlx::query_as!`)
-//! exclusively to prevent SQL injection (Section 7 #2).
+//! Uses strictly parameterized queries (`sqlx::query` / `sqlx::query_as` / `sqlx::query_scalar`)
+//! exclusively to prevent SQL injection (Section 7 #2) and support offline Docker builds without a
+//! live compile-time `DATABASE_URL`.
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -20,7 +21,7 @@ use zip::ZipArchive;
 const SEED_BATCH_SIZE: usize = 2_000;
 
 /// Single GeoNames city record returned by `/api/v1/locations/search`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct LocationRecord {
     pub geoname_id: i32,
     pub name: String,
@@ -73,12 +74,12 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Lightweight connectivity probe (`SELECT 1`) used by `/api/v1/health`.
+/// Lightweight connectivity probe (`SELECT COUNT(*)`) used by `/api/v1/health`.
 pub async fn check_health(pool: &PgPool) -> Result<i64, DbError> {
-    let row = sqlx::query!("SELECT COUNT(*)::BIGINT AS total FROM locations")
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*)::BIGINT FROM locations")
         .fetch_one(pool)
         .await?;
-    Ok(row.total.unwrap_or(0))
+    Ok(total)
 }
 
 /// Search the offline GeoNames `cities500` atlas (FR-001).
@@ -103,11 +104,11 @@ pub async fn search_locations(
     }
 
     // Normalize input (strip accents + lowercase + trim) in PostgreSQL once so index lookups match `lower(asciiname)`.
-    let normalized = sqlx::query_scalar!("SELECT lower(unaccent($1))", city_part)
+    let normalized: Option<String> = sqlx::query_scalar("SELECT lower(unaccent($1))")
+        .bind(city_part)
         .fetch_one(pool)
-        .await?
-        .unwrap_or_default();
-    let normalized = normalized.trim().to_string();
+        .await?;
+    let normalized = normalized.unwrap_or_default().trim().to_string();
     if normalized.is_empty() {
         return Ok(Vec::new());
     }
@@ -116,8 +117,7 @@ pub async fn search_locations(
 
     // Stage 1: Exact prefix matches prioritized by exact match, then population DESC.
     let mut results: Vec<LocationRecord> = if let Some(ref cc) = country_filter {
-        sqlx::query_as!(
-            LocationRecord,
+        sqlx::query_as::<_, LocationRecord>(
             r#"
             SELECT geoname_id, name, asciiname, country_code, admin1_code,
                    latitude, longitude, timezone, population
@@ -127,16 +127,15 @@ pub async fn search_locations(
             ORDER BY (lower(asciiname) = $3) DESC, population DESC
             LIMIT $4
             "#,
-            prefix_pattern,
-            cc,
-            normalized,
-            clamped_limit
         )
+        .bind(&prefix_pattern)
+        .bind(cc)
+        .bind(&normalized)
+        .bind(clamped_limit)
         .fetch_all(pool)
         .await?
     } else {
-        sqlx::query_as!(
-            LocationRecord,
+        sqlx::query_as::<_, LocationRecord>(
             r#"
             SELECT geoname_id, name, asciiname, country_code, admin1_code,
                    latitude, longitude, timezone, population
@@ -145,10 +144,10 @@ pub async fn search_locations(
             ORDER BY (lower(asciiname) = $2) DESC, population DESC
             LIMIT $3
             "#,
-            prefix_pattern,
-            normalized,
-            clamped_limit
         )
+        .bind(&prefix_pattern)
+        .bind(&normalized)
+        .bind(clamped_limit)
         .fetch_all(pool)
         .await?
     };
@@ -158,8 +157,7 @@ pub async fn search_locations(
     if remaining > 0 && normalized.chars().count() >= 3 {
         let fetch_extra = clamped_limit;
         let fuzzy: Vec<LocationRecord> = if let Some(ref cc) = country_filter {
-            sqlx::query_as!(
-                LocationRecord,
+            sqlx::query_as::<_, LocationRecord>(
                 r#"
                 SELECT geoname_id, name, asciiname, country_code, admin1_code,
                        latitude, longitude, timezone, population
@@ -169,15 +167,14 @@ pub async fn search_locations(
                 ORDER BY similarity(lower(asciiname), $1) DESC, population DESC
                 LIMIT $3
                 "#,
-                normalized,
-                cc,
-                fetch_extra
             )
+            .bind(&normalized)
+            .bind(cc)
+            .bind(fetch_extra)
             .fetch_all(pool)
             .await?
         } else {
-            sqlx::query_as!(
-                LocationRecord,
+            sqlx::query_as::<_, LocationRecord>(
                 r#"
                 SELECT geoname_id, name, asciiname, country_code, admin1_code,
                        latitude, longitude, timezone, population
@@ -186,9 +183,9 @@ pub async fn search_locations(
                 ORDER BY similarity(lower(asciiname), $1) DESC, population DESC
                 LIMIT $2
                 "#,
-                normalized,
-                fetch_extra
             )
+            .bind(&normalized)
+            .bind(fetch_extra)
             .fetch_all(pool)
             .await?
         };
@@ -355,7 +352,7 @@ pub async fn seed_geonames_zip(pool: &PgPool, zip_path: &Path) -> Result<SeedRep
     tx.commit().await?;
 
     // Refresh PostgreSQL planner statistics so GIN & B-tree indexes are used immediately.
-    sqlx::query!("ANALYZE locations").execute(pool).await?;
+    sqlx::query("ANALYZE locations").execute(pool).await?;
 
     let total_in_db = check_health(pool).await?;
 
@@ -371,7 +368,7 @@ async fn flush_batch(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     b: &BatchColumns,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query!(
+    sqlx::query(
         r#"
         INSERT INTO locations (
             geoname_id, name, asciiname, country_code, admin1_code,
@@ -398,16 +395,16 @@ async fn flush_batch(
             timezone     = EXCLUDED.timezone,
             population   = EXCLUDED.population
         "#,
-        &b.ids,
-        &b.names,
-        &b.asciinames,
-        &b.country_codes,
-        &b.admin1_codes,
-        &b.latitudes,
-        &b.longitudes,
-        &b.timezones,
-        &b.populations
     )
+    .bind(&b.ids)
+    .bind(&b.names)
+    .bind(&b.asciinames)
+    .bind(&b.country_codes)
+    .bind(&b.admin1_codes)
+    .bind(&b.latitudes)
+    .bind(&b.longitudes)
+    .bind(&b.timezones)
+    .bind(&b.populations)
     .execute(&mut **tx)
     .await?;
     Ok(())
