@@ -4822,3 +4822,99 @@ button {
   font-size: 0.88rem;
   font-weight: 600;
 }
+
+/* Zodiac Sign Guide pages & AI Overview section */
+.sign-guide-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.25rem;
+  margin: 0.75rem 0 1.25rem;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 203, 92, 0.3);
+  background: rgba(11, 17, 32, 0.78);
+}
+
+.sign-guide-hero-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  max-width: 720px;
+}
+
+.sign-guide-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 999px;
+  background: rgba(245, 203, 92, 0.14);
+  border: 1.5px solid rgba(245, 203, 92, 0.5);
+  color: #ffe08a;
+  font-size: 1.95rem;
+  font-family: 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', 'DejaVu Sans', serif;
+  flex-shrink: 0;
+}
+
+.sign-guide-archetype {
+  margin: 0.35rem 0 0.65rem;
+  font-size: 0.95rem;
+}
+
+.sign-guide-grid,
+.ai-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.sign-guide-card {
+  padding: 1.05rem 1.15rem;
+  border-radius: 12px;
+  border: 1px solid var(--hairline-strong);
+  background: rgba(11, 17, 32, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.sign-guide-card-wide {
+  grid-column: 1 / -1;
+}
+
+.sign-guide-card h2,
+.sign-guide-card h4 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: #f8fafc;
+}
+
+.sign-guide-card p {
+  margin: 0;
+  line-height: 1.62;
+  font-size: 0.92rem;
+}
+
+.sign-guide-card ul {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #dbe6fa;
+}
+
+.sign-guide-faq {
+  margin-top: 1.1rem;
+}
+
+.sign-guide-links-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}

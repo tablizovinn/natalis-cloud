@@ -4,8 +4,9 @@
 //! 6-engine services showcase, How It Works, and FAQ accordion (all `.no-print`).
 
 import type { AskEngine, NatalChart } from '../types/chart';
-import { extractBigThree } from '../utils/bigThreeCopy';
+import { BIG_THREE_BY_SIGN, extractBigThree } from '../utils/bigThreeCopy';
 import type { SeoRouteConfig } from '../utils/seoRoutes';
+import { ZODIAC_SIGN_SLUGS } from '../utils/signGuides';
 
 interface WelcomeHeroStripProps {
   onFocusBirthForm: () => void;
@@ -352,6 +353,113 @@ export function HomeShowcaseSection({
           </div>
         </div>
       </section>
+
+      {(!seoRoute || seoRoute.engine === 'natal') && (
+        <section className="card showcase-block" aria-labelledby="ai-overview-guide-heading">
+          <div className="showcase-head">
+            <span className="welcome-hero-eyebrow">Quick Guide</span>
+            <h3 id="ai-overview-guide-heading">What Is a Natal Birth Chart?</h3>
+            <p className="muted">
+              A <strong>natal birth chart</strong> is an exact astronomical snapshot of the sky at
+              the date, time, and city of your birth &mdash; mapping where the Sun, Moon, planets,
+              and 12 astrological house cusps stood from your perspective on Earth.
+            </p>
+          </div>
+
+          <div className="ai-overview-grid">
+            <div className="sign-guide-card">
+              <h4>What You Need to Calculate One</h4>
+              <ul>
+                <li>
+                  <strong>Birth date</strong> (month, day, and year)
+                </li>
+                <li>
+                  <strong>Exact birth time</strong> (to the minute; without it, Rising sign and
+                  house cusps cannot be pinned down &mdash; Unknown Time mode handles this cleanly)
+                </li>
+                <li>
+                  <strong>Birth location</strong> (auto-resolved across 237,860+ GeoNames cities
+                  plus OpenStreetMap fallback for small towns and villages)
+                </li>
+              </ul>
+            </div>
+
+            <div className="sign-guide-card">
+              <h4>What&rsquo;s Included in Your Free Natal Chart Report</h4>
+              <ul>
+                <li>
+                  <strong>Exact planetary degrees &amp; dignities</strong> via Swiss Ephemeris DE441
+                </li>
+                <li>
+                  <strong>5 house systems</strong> (Placidus, Whole Sign, Equal, Koch, Porphyry)
+                </li>
+                <li>
+                  <strong>Major &amp; minor aspects</strong> plus Grand Trine, T-Square, Yod &amp;
+                  Stellium pattern detection
+                </li>
+                <li>
+                  <strong>Tropical &amp; Sidereal (Lahiri)</strong> zodiacs free on every chart
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="showcase-head" style={{ marginTop: '1.1rem' }}>
+            <span className="welcome-hero-eyebrow">Explore All 12 Signs</span>
+            <h4>Sun, Moon &amp; Rising Sign Guides</h4>
+          </div>
+          <div className="sign-guide-links-grid">
+            {ZODIAC_SIGN_SLUGS.map((slug) => {
+              const c = BIG_THREE_BY_SIGN[slug];
+              return (
+                <a
+                  key={`sun-${slug}`}
+                  href={`/sun-sign/${slug}`}
+                  className="btn-chip"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate(`/sun-sign/${slug}`);
+                  }}
+                >
+                  {c.glyph} {c.label} Sun
+                </a>
+              );
+            })}
+            {ZODIAC_SIGN_SLUGS.map((slug) => {
+              const c = BIG_THREE_BY_SIGN[slug];
+              return (
+                <a
+                  key={`moon-${slug}`}
+                  href={`/moon-sign/${slug}`}
+                  className="btn-chip"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate(`/moon-sign/${slug}`);
+                  }}
+                >
+                  {c.glyph} {c.label} Moon
+                </a>
+              );
+            })}
+            {ZODIAC_SIGN_SLUGS.map((slug) => {
+              const c = BIG_THREE_BY_SIGN[slug];
+              return (
+                <a
+                  key={`rising-${slug}`}
+                  href={`/rising-sign/${slug}`}
+                  className="btn-chip"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate(`/rising-sign/${slug}`);
+                  }}
+                >
+                  {c.glyph} {c.label} Rising
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="card showcase-block" aria-labelledby="home-faq-heading">
         <div className="showcase-head">

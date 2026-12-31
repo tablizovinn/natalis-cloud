@@ -25,10 +25,10 @@ export interface SeoRouteConfig {
 export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   {
     path: '/free-birth-chart',
-    title: 'Free Natal Birth Chart Calculator (Swiss Ephemeris DE441) — NatalisChart',
+    title: 'Free Astrology Birth Chart Calculator with Houses — NatalisChart',
     description:
-      'Calculate an exact sub-arcsecond natal birth chart with 5 house systems, Tropical or Sidereal (Lahiri) zodiac, interactive SVG wheel, and grounded AI readings.',
-    heading: 'Free Natal Birth Chart Calculator',
+      'Create your birth chart free with 5 house systems, Tropical & Sidereal zodiacs, interactive wheel, and instant analysis.',
+    heading: 'Free Astrology Birth Chart Calculator with Houses',
     lead: 'Sub-arcsecond NASA JPL DE441 precision across 5 house systems, Tropical & Sidereal (Lahiri) zodiacs, and instant aspect pattern detection.',
     engine: 'natal',
     shortLabel: 'Free Birth Chart',
@@ -48,11 +48,35 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
     ],
   },
   {
-    path: '/synastry-calculator',
-    title: 'Free Synastry Compatibility Calculator & Bi-Wheel — NatalisChart',
+    path: '/natal-chart-report',
+    title: 'Free Astrology Birth Chart Report & Analysis — NatalisChart',
     description:
-      'Compare two birth charts with a zero-overlap Bi-Wheel SVG, mutual house overlays, tightened synastry orbs, and double-whammy detection.',
-    heading: 'Free Synastry Compatibility Calculator',
+      'Get a free online natal chart report & birth chart analysis with Swiss Ephemeris precision, houses, and printable PDFs.',
+    heading: 'Free Astrology Birth Chart Report & Analysis',
+    lead: 'Generate an instant online natal chart report with planetary degrees, 5 house systems, aspect patterns, grounded AI analysis, and printable PDF export.',
+    engine: 'natal',
+    shortLabel: 'Birth Chart Report',
+    faqs: [
+      {
+        q: 'What is included in a free natal chart report?',
+        a: 'Every free birth chart report includes all 13 planetary placements, essential dignities, 5 house systems, major and minor aspect tables, geometric patterns, Big Three plain-English summaries, Markdown export, and 1 monthly AI Visual Digest reading.',
+      },
+      {
+        q: 'Can I download a printable PDF birth chart report without a subscription?',
+        a: 'Yes. The $4.99 One-Time Chart Pass includes 3 full Deep Dive AI readings and 25 Q&A credits that never expire, plus crisp printable PDF reports with zero recurring subscription.',
+      },
+      {
+        q: 'Are Tropical, Sidereal, and Whole Sign houses included in the report?',
+        a: 'Yes. Switch freely between Tropical and Sidereal (Lahiri) zodiacs and choose Placidus, Whole Sign, Equal, Koch, or Porphyry houses at no extra cost.',
+      },
+    ],
+  },
+  {
+    path: '/synastry-calculator',
+    title: 'Birth Chart Compatibility & Synastry Calculator — NatalisChart',
+    description:
+      'Free birth chart compatibility & synastry Bi-Wheel calculator with house overlays, tight aspects, and double-whammies.',
+    heading: 'Free Birth Chart Compatibility & Synastry Calculator',
     lead: 'Compare two charts in one interactive Bi-Wheel with mutual house overlays, tight cross-aspects, and mutual double-whammy detection.',
     engine: 'synastry',
     shortLabel: 'Synastry Calculator',
@@ -75,7 +99,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
     path: '/sidereal-chart',
     title: 'Free Sidereal (Lahiri) Birth Chart Calculator — NatalisChart',
     description:
-      'Generate a true Sidereal (Lahiri ayanamsa) Vedic-ready birth chart with exact degrees, house cusps, dignities, and aspect matrix.',
+      'Generate a free Sidereal (Lahiri) zodiac birth chart with 5 house systems, exact degrees, dignities, and aspect table.',
     heading: 'Free Sidereal (Lahiri) Birth Chart',
     lead: 'Pre-configured to Sidereal (Lahiri ayanamsa) using Swiss Ephemeris DE441 — switch house systems or compare against Tropical anytime.',
     engine: 'natal',
@@ -98,9 +122,9 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
   {
     path: '/solar-return-calculator',
-    title: 'Free Solar Return Chart Calculator (Sub-Arcsecond) — NatalisChart',
+    title: 'Free Solar Return Birth Chart Calculator — NatalisChart',
     description:
-      'Solve your exact birthday-to-birthday Solar Return instant to under 0.001 arcseconds with optional relocation city support.',
+      'Calculate your exact birthday Solar Return chart to under 0.001 arcseconds with optional relocation city support.',
     heading: 'Free Solar Return Calculator',
     lead: 'Solves your exact Sun Return instant via Newton-Raphson root-finding (< 0.001") with optional birthday relocation anywhere on Earth.',
     engine: 'solar_return',
@@ -124,7 +148,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
     path: '/rising-sign-calculator',
     title: 'Free Rising Sign (Ascendant) Calculator — NatalisChart',
     description:
-      'Find your exact Rising sign (Ascendant) degree, house cusps, and chart ruler using sub-arcsecond Swiss Ephemeris DE441 math and automatic timezone lookup.',
+      'Find your exact Rising sign (Ascendant), house cusps & chart ruler free with Swiss Ephemeris DE441 precision.',
     heading: 'Free Rising Sign (Ascendant) Calculator',
     lead: 'Your Rising sign shifts roughly every 2 hours. Enter your exact birth date, time, and city for your true Ascendant degree, chart ruler, and shareable Big Three card.',
     engine: 'natal',
@@ -147,9 +171,9 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
   },
   {
     path: '/moon-sign-calculator',
-    title: 'Free Moon Sign Calculator (Swiss Ephemeris) — NatalisChart',
+    title: 'Free Moon Sign Calculator (Tropical & Sidereal) — NatalisChart',
     description:
-      'Calculate your exact Moon sign, degree, lunar phase, and emotional archetype with NASA JPL DE441 precision across Tropical and Sidereal zodiacs.',
+      'Calculate your exact Moon sign, degree, and emotional traits free with Swiss Ephemeris DE441 — even without birth time.',
     heading: 'Free Moon Sign Calculator',
     lead: 'Discover your exact Moon sign, degree, and plain-English emotional archetype using sub-arcsecond Swiss Ephemeris calculations — even without an exact birth time.',
     engine: 'natal',
@@ -174,7 +198,7 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
     path: '/big-three-calculator',
     title: 'Free Sun, Moon & Rising (Big Three) Calculator — NatalisChart',
     description:
-      'Instant Sun, Moon, and Rising sign calculator with plain-English archetype summaries, element balance, and downloadable Instagram Story (9:16) & Square (1:1) share cards.',
+      'Instant Sun, Moon & Rising sign calculator with plain-English traits and free Story (9:16) & Square (1:1) share cards.',
     heading: 'Free Sun, Moon & Rising (Big Three) Calculator',
     lead: 'See your complete Big Three — core Sun identity, inner Moon needs, and Rising first impression — plus downloadable Story (9:16) and Square (1:1) share cards.',
     engine: 'natal',
@@ -199,9 +223,9 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
 
 export const SITE_ORIGIN = 'https://natalischart.com';
 export const DEFAULT_SEO_TITLE =
-  'NatalisChart (Natalis) — Free Swiss Ephemeris Birth Chart & AI Astrology';
+  'Free Natal Birth Chart Calculator & Report — NatalisChart';
 export const DEFAULT_SEO_DESCRIPTION =
-  'NatalisChart (natalischart.com) — Free sub-arcsecond Swiss Ephemeris (DE441) birth chart calculator and AI astrology interpreter across Natal, Transits, Synastry, Progressions, Solar Return, and Composite charts.';
+  'Free online astrology birth chart calculator with houses, Sidereal/Tropical zodiacs, Big Three & AI natal chart reports.';
 
 export function matchSeoRoute(pathname: string): SeoRouteConfig | null {
   const clean = pathname.replace(/\/+$/, '') || '/';

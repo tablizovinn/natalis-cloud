@@ -376,8 +376,9 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             router = router.route_service("/admin", ServeFile::new(&index_file));
 
             // Server-inject unique `<title>`, `<meta>`, `<link rel="canonical">`, `og:image`,
-            // `FAQPage` JSON-LD, and `<noscript>` copy on all 12 indexable SPA routes so bots
-            // and social link previews never see generic homepage metadata.
+            // `FAQPage` JSON-LD, and `<noscript>` copy on all 49 indexable SPA routes
+            // (13 core/calculator/legal routes + 36 Sun/Moon/Rising zodiac sign guides).
+            let sign_guides = crate::api::seo::all_sign_guide_routes();
             match std::fs::read_to_string(&index_file) {
                 Ok(template) => {
                     for meta in crate::api::seo::SEO_ROUTE_METAS {
@@ -390,10 +391,25 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
                             }),
                         );
                     }
+                    for guide in &sign_guides {
+                        let view = guide.as_view();
+                        let html =
+                            Arc::new(crate::api::seo::render_seo_html_view(&template, &view));
+                        router = router.route(
+                            &guide.path,
+                            get(move || {
+                                let html = Arc::clone(&html);
+                                async move { Html((*html).clone()) }
+                            }),
+                        );
+                    }
                 }
                 Err(_) => {
                     for meta in crate::api::seo::SEO_ROUTE_METAS {
                         router = router.route_service(meta.path, ServeFile::new(&index_file));
+                    }
+                    for guide in &sign_guides {
+                        router = router.route_service(&guide.path, ServeFile::new(&index_file));
                     }
                 }
             }

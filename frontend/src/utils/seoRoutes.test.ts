@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { SEO_ROUTES, matchSeoRoute } from './seoRoutes';
 
 describe('seoRoutes', () => {
-  it('matches all 7 dedicated calculator landing paths and ignores trailing slashes', () => {
-    expect(SEO_ROUTES).toHaveLength(7);
+  it('matches all 8 dedicated calculator landing paths and ignores trailing slashes', () => {
+    expect(SEO_ROUTES).toHaveLength(8);
     expect(matchSeoRoute('/free-birth-chart')?.engine).toBe('natal');
+    expect(matchSeoRoute('/natal-chart-report')?.engine).toBe('natal');
     expect(matchSeoRoute('/synastry-calculator/')?.engine).toBe('synastry');
     expect(matchSeoRoute('/sidereal-chart')?.zodiacMode).toBe('sidereal_lahiri');
     expect(matchSeoRoute('/solar-return-calculator')?.engine).toBe('solar_return');
@@ -25,6 +26,7 @@ describe('seoRoutes', () => {
     expect(matchSeoRoute('/')).toBeNull();
     expect(matchSeoRoute('/unknown')).toBeNull();
     for (const route of SEO_ROUTES) {
+      expect(route.description.length).toBeLessThanOrEqual(125);
       expect(route.faqs.length).toBeGreaterThanOrEqual(3);
       for (const faq of route.faqs) {
         expect(faq.q.trim().length).toBeGreaterThan(10);

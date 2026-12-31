@@ -21,12 +21,14 @@ NatalisChart (also known as Natalis) is a 100% automated, self-serve digital Saa
 - Homepage: https://natalischart.com/
 - Pricing: https://natalischart.com/pricing
 - Free Birth Chart Calculator: https://natalischart.com/free-birth-chart
+- Free Natal Chart Report & Analysis: https://natalischart.com/natal-chart-report
 - Synastry Calculator: https://natalischart.com/synastry-calculator
 - Sidereal (Lahiri) Chart: https://natalischart.com/sidereal-chart
 - Solar Return Calculator: https://natalischart.com/solar-return-calculator
 - Rising Sign (Ascendant) Calculator: https://natalischart.com/rising-sign-calculator
 - Moon Sign Calculator: https://natalischart.com/moon-sign-calculator
 - Big Three (Sun, Moon & Rising) Calculator: https://natalischart.com/big-three-calculator
+- Zodiac Sign Guides (36 pages): https://natalischart.com/sun-sign/{sign}, /moon-sign/{sign}, /rising-sign/{sign} for all 12 signs (aries through pisces)
 - Terms of Service: https://natalischart.com/legal/terms
 - Privacy Policy: https://natalischart.com/legal/privacy
 - Refund Policy: https://natalischart.com/legal/refunds

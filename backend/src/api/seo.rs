@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Server-Side SEO HTML injection for indexable SPA routes.
+//! Server-Side SEO HTML injection for all 49 indexable SPA routes:
+//! - 8 dedicated calculators (including `/natal-chart-report`)
+//! - 1 `/pricing` page
+//! - 4 `/legal/*` compliance pages
+//! - 36 programmatic Zodiac Sign Guides (`/sun-sign/*`, `/moon-sign/*`, `/rising-sign/*`)
 //!
 //! Injects route-specific `<title>`, `<meta name="description">`, `<link rel="canonical">`,
 //! Open Graph / Twitter Card tags (with `og-card.png`), `FAQPage` JSON-LD, and semantic
-//! `<noscript>` copy into `index.html` before any JavaScript runs so Google, Bing, ChatGPT
-//! Search, Facebook, X, Discord, Reddit, and Pinterest always see unique route metadata.
+//! `<noscript>` copy into `index.html` before any JavaScript runs.
 
 pub const SITE_ORIGIN: &str = "https://natalischart.com";
 pub const OG_IMAGE_URL: &str = "https://natalischart.com/og-card.png";
@@ -24,12 +27,60 @@ pub struct SeoRouteMeta {
     pub faqs: &'static [(&'static str, &'static str)],
 }
 
+pub struct OwnedSeoRouteMeta {
+    pub path: String,
+    pub title: String,
+    pub description: String,
+    pub heading: String,
+    pub body_summary: String,
+    pub faqs: Vec<(String, String)>,
+}
+
+pub struct SeoRouteView<'a> {
+    pub path: &'a str,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub heading: &'a str,
+    pub body_summary: &'a str,
+    pub faqs: Vec<(&'a str, &'a str)>,
+}
+
+impl SeoRouteMeta {
+    pub fn as_view(&self) -> SeoRouteView<'_> {
+        SeoRouteView {
+            path: self.path,
+            title: self.title,
+            description: self.description,
+            heading: self.heading,
+            body_summary: self.body_summary,
+            faqs: self.faqs.to_vec(),
+        }
+    }
+}
+
+impl OwnedSeoRouteMeta {
+    pub fn as_view(&self) -> SeoRouteView<'_> {
+        SeoRouteView {
+            path: &self.path,
+            title: &self.title,
+            description: &self.description,
+            heading: &self.heading,
+            body_summary: &self.body_summary,
+            faqs: self
+                .faqs
+                .iter()
+                .map(|(q, a)| (q.as_str(), a.as_str()))
+                .collect(),
+        }
+    }
+}
+
 pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/free-birth-chart",
-        title: "Free Natal Birth Chart Calculator (Swiss Ephemeris DE441) — NatalisChart",
-        description: "Calculate an exact sub-arcsecond natal birth chart with 5 house systems, Tropical or Sidereal (Lahiri) zodiac, interactive SVG wheel, and grounded AI readings.",
-        heading: "Free Natal Birth Chart Calculator",
+        title: "Free Astrology Birth Chart Calculator with Houses — NatalisChart",
+        description: "Create your birth chart free with 5 house systems, Tropical & Sidereal zodiacs, interactive wheel, and instant analysis.",
+        heading: "Free Astrology Birth Chart Calculator with Houses",
         body_summary: "Compute your exact sub-arcsecond natal birth chart using NASA JPL DE441 / Swiss Ephemeris precision. Explore 13 placements, essential dignities, 5 house systems (Placidus, Whole Sign, Equal, Koch, Porphyry), Tropical and Sidereal (Lahiri) zodiacs, geometric aspect patterns, SVG/PNG exports, and grounded AI readings.",
         faqs: &[
             (
@@ -47,10 +98,31 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
         ],
     },
     SeoRouteMeta {
+        path: "/natal-chart-report",
+        title: "Free Astrology Birth Chart Report & Analysis — NatalisChart",
+        description: "Get a free online natal chart report & birth chart analysis with Swiss Ephemeris precision, houses, and printable PDFs.",
+        heading: "Free Astrology Birth Chart Report & Analysis",
+        body_summary: "Generate an instant online natal chart report with exact planetary degrees, 5 house systems, essential dignities, major and minor aspects, Big Three plain-English traits, grounded AI analysis, and printable PDF export.",
+        faqs: &[
+            (
+                "What is included in a free natal chart report?",
+                "Every free birth chart report includes all 13 planetary placements, essential dignities, 5 house systems, major and minor aspect tables, geometric patterns, Big Three plain-English summaries, Markdown export, and 1 monthly AI Visual Digest reading.",
+            ),
+            (
+                "Can I download a printable PDF birth chart report without a subscription?",
+                "Yes. The $4.99 One-Time Chart Pass includes 3 full Deep Dive AI readings and 25 Q&A credits that never expire, plus crisp printable PDF reports with zero recurring subscription.",
+            ),
+            (
+                "Are Tropical, Sidereal, and Whole Sign houses included in the report?",
+                "Yes. Switch freely between Tropical and Sidereal (Lahiri) zodiacs and choose Placidus, Whole Sign, Equal, Koch, or Porphyry houses at no extra cost.",
+            ),
+        ],
+    },
+    SeoRouteMeta {
         path: "/synastry-calculator",
-        title: "Free Synastry Compatibility Calculator & Bi-Wheel — NatalisChart",
-        description: "Compare two birth charts with a zero-overlap Bi-Wheel SVG, mutual house overlays, tightened synastry orbs, and double-whammy detection.",
-        heading: "Free Synastry Compatibility Calculator",
+        title: "Birth Chart Compatibility & Synastry Calculator — NatalisChart",
+        description: "Free birth chart compatibility & synastry Bi-Wheel calculator with house overlays, tight aspects, and double-whammies.",
+        heading: "Free Birth Chart Compatibility & Synastry Calculator",
         body_summary: "Compare two birth charts side-by-side with an interactive zero-overlap Bi-Wheel SVG, mutual house overlays, tightened synastry orbs, and automatic double-whammy aspect detection — free and private in your browser.",
         faqs: &[
             (
@@ -70,7 +142,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/sidereal-chart",
         title: "Free Sidereal (Lahiri) Birth Chart Calculator — NatalisChart",
-        description: "Generate a true Sidereal (Lahiri ayanamsa) Vedic-ready birth chart with exact degrees, house cusps, dignities, and aspect matrix.",
+        description: "Generate a free Sidereal (Lahiri) zodiac birth chart with 5 house systems, exact degrees, dignities, and aspect table.",
         heading: "Free Sidereal (Lahiri) Birth Chart",
         body_summary: "Pre-configured to Sidereal (Lahiri ayanamsa) using Swiss Ephemeris DE441 precision. Switch effortlessly between Tropical and Sidereal zodiacs and compare Placidus, Whole Sign, Equal, Koch, or Porphyry house systems for free.",
         faqs: &[
@@ -90,8 +162,8 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     },
     SeoRouteMeta {
         path: "/solar-return-calculator",
-        title: "Free Solar Return Chart Calculator (Sub-Arcsecond) — NatalisChart",
-        description: "Solve your exact birthday-to-birthday Solar Return instant to under 0.001 arcseconds with optional relocation city support.",
+        title: "Free Solar Return Birth Chart Calculator — NatalisChart",
+        description: "Calculate your exact birthday Solar Return chart to under 0.001 arcseconds with optional relocation city support.",
         heading: "Free Solar Return Calculator",
         body_summary: "Find your exact annual Solar Return chart solved via Newton-Raphson root-finding to under 0.001 arcseconds, including optional birthday relocation city support to explore how shifting locations affects your year-ahead house placements.",
         faqs: &[
@@ -112,7 +184,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/rising-sign-calculator",
         title: "Free Rising Sign (Ascendant) Calculator — NatalisChart",
-        description: "Find your exact Rising sign (Ascendant) degree, house cusps, and chart ruler using sub-arcsecond Swiss Ephemeris DE441 math and automatic timezone lookup.",
+        description: "Find your exact Rising sign (Ascendant), house cusps & chart ruler free with Swiss Ephemeris DE441 precision.",
         heading: "Free Rising Sign (Ascendant) Calculator",
         body_summary: "Calculate your exact Rising sign (Ascendant), degree, traditional and modern chart ruler, and full house cusp grid using Swiss Ephemeris DE441 precision and automatic historical timezone resolution.",
         faqs: &[
@@ -132,8 +204,8 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     },
     SeoRouteMeta {
         path: "/moon-sign-calculator",
-        title: "Free Moon Sign Calculator (Swiss Ephemeris) — NatalisChart",
-        description: "Calculate your exact Moon sign, degree, lunar phase, and emotional archetype with NASA JPL DE441 precision across Tropical and Sidereal zodiacs.",
+        title: "Free Moon Sign Calculator (Tropical & Sidereal) — NatalisChart",
+        description: "Calculate your exact Moon sign, degree, and emotional traits free with Swiss Ephemeris DE441 — even without birth time.",
         heading: "Free Moon Sign Calculator",
         body_summary: "Discover your exact Moon sign, zodiac degree, and plain-English emotional archetype using sub-arcsecond Swiss Ephemeris DE441 math across both Tropical and Sidereal (Lahiri) zodiacs.",
         faqs: &[
@@ -154,7 +226,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/big-three-calculator",
         title: "Free Sun, Moon & Rising (Big Three) Calculator — NatalisChart",
-        description: "Instant Sun, Moon, and Rising sign calculator with plain-English archetype summaries, element balance, and downloadable Instagram Story (9:16) & Square (1:1) share cards.",
+        description: "Instant Sun, Moon & Rising sign calculator with plain-English traits and free Story (9:16) & Square (1:1) share cards.",
         heading: "Free Sun, Moon & Rising (Big Three) Calculator",
         body_summary: "See your complete Big Three — Sun identity, Moon inner world, and Rising first impression — with plain-English archetype cards, element balance bars, and one-click Instagram Story (9:16) and Square (1:1) PNG downloads.",
         faqs: &[
@@ -175,7 +247,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/pricing",
         title: "Pricing — NatalisChart (Free, $4.99 Chart Pass & Pro Plans)",
-        description: "Simple, transparent pricing for NatalisChart: unlimited free birth charts, $4.99 One-Time Chart Pass (no subscription), or Natalis Pro ($9.99/mo or $79/yr).",
+        description: "Free birth chart calculator, $4.99 One-Time Chart Pass (no subscription), or Natalis Pro ($9.99/mo or $79/yr).",
         heading: "Simple, Transparent Pricing",
         body_summary: "Start free forever with unlimited Swiss Ephemeris DE441 charts across all 6 engines, Tropical and Sidereal zodiacs, and 5 house systems. Unlock full AI Deep Dive readings and printable PDFs with a $4.99 One-Time Chart Pass (no subscription) or Natalis Pro ($9.99/mo or $79/yr).",
         faqs: &[
@@ -196,7 +268,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/legal/terms",
         title: "Terms of Service — NatalisChart",
-        description: "Terms of Service for NatalisChart (natalischart.com), an automated Swiss Ephemeris birth chart calculator and AI astrology platform.",
+        description: "Terms of Service for NatalisChart (natalischart.com) automated birth chart calculator and AI astrology software.",
         heading: "Terms of Service",
         body_summary: "Review the Terms of Service governing accounts, digital subscriptions, acceptable use, and automated software services on NatalisChart (natalischart.com).",
         faqs: &[],
@@ -204,7 +276,7 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/legal/privacy",
         title: "Privacy Policy — NatalisChart",
-        description: "Privacy Policy for NatalisChart (natalischart.com): guest charts stay in your browser, zero ad pixels, and full account deletion anytime.",
+        description: "Privacy Policy for NatalisChart: guest charts stay in your browser, zero ad pixels, and full account deletion anytime.",
         heading: "Privacy Policy",
         body_summary: "NatalisChart keeps guest charts locally in your browser (IndexedDB), uses zero advertising pixels or cross-site tracking cookies, and allows signed-in accounts to permanently delete their Cloud Vault anytime.",
         faqs: &[],
@@ -220,12 +292,241 @@ pub const SEO_ROUTE_METAS: &[SeoRouteMeta] = &[
     SeoRouteMeta {
         path: "/legal/disclaimer",
         title: "Astrology & AI Disclaimer — NatalisChart",
-        description: "Important educational, self-reflection, and entertainment disclaimer for NatalisChart automated astrology calculations and AI interpretations.",
+        description: "Educational, self-reflection, and entertainment disclaimer for NatalisChart automated charts and AI interpretations.",
         heading: "Astrology & AI Disclaimer",
         body_summary: "NatalisChart is 100% automated digital software provided strictly for educational, self-reflection, and entertainment purposes — not medical, legal, psychological, or financial advice.",
         faqs: &[],
     },
 ];
+
+struct SignGuideSpec {
+    slug: &'static str,
+    label: &'static str,
+    element: &'static str,
+    modality: &'static str,
+    ruler: &'static str,
+    archetype: &'static str,
+    sun_summary: &'static str,
+    moon_summary: &'static str,
+    rising_summary: &'static str,
+}
+
+const SIGN_GUIDE_SPECS: &[SignGuideSpec] = &[
+    SignGuideSpec {
+        slug: "aries",
+        label: "Aries",
+        element: "Fire",
+        modality: "Cardinal",
+        ruler: "Mars",
+        archetype: "The Pioneer",
+        sun_summary: "You lead with directness, courage, and a drive to start things from scratch. Momentum, honesty, and independent challenges bring out your strongest sense of purpose.",
+        moon_summary: "Your emotions move quickly and flare hot, then clear just as fast. Physical movement, autonomy, and tackling tension head-on help you feel emotionally steady.",
+        rising_summary: "People meet you as energetic, decisive, and unafraid to go first. Your instinctive style is candid and action-oriented, setting a brisk pace in new rooms.",
+    },
+    SignGuideSpec {
+        slug: "taurus",
+        label: "Taurus",
+        element: "Earth",
+        modality: "Fixed",
+        ruler: "Venus",
+        archetype: "The Builder",
+        sun_summary: "You value reliability, tangible results, and lasting quality over quick thrills. Steady effort, comfort, and loyalty form the backbone of how you define success.",
+        moon_summary: "Emotional security comes from calm routines, sensory comfort, and people who keep their word. You prefer taking your time to process feelings rather than being rushed.",
+        rising_summary: "You come across as grounded, composed, and quietly reassuring. Others notice your steady presence, taste for simplicity, and patience under pressure.",
+    },
+    SignGuideSpec {
+        slug: "gemini",
+        label: "Gemini",
+        element: "Air",
+        modality: "Mutable",
+        ruler: "Mercury",
+        archetype: "The Connector",
+        sun_summary: "Curiosity, adaptability, and lively conversation fuel your sense of identity. You thrive when learning across multiple interests and translating ideas between people.",
+        moon_summary: "You process feelings by talking, writing, and naming what is happening mentally. Variety, humor, and stimulating exchanges keep your mood light and engaged.",
+        rising_summary: "First impressions highlight your quick wit, alertness, and approachable charm. You tend to enter new situations by asking sharp questions and reading the room fast.",
+    },
+    SignGuideSpec {
+        slug: "cancer",
+        label: "Cancer",
+        element: "Water",
+        modality: "Cardinal",
+        ruler: "Moon",
+        archetype: "The Protector",
+        sun_summary: "Deep loyalty, intuition, and care for your inner circle shape who you are. You invest wholeheartedly in building meaningful bonds and places that feel like home.",
+        moon_summary: "Your inner world is sensitive, perceptive, and closely tied to memory and belonging. Quiet recovery time and trusted relationships recharge your emotional battery.",
+        rising_summary: "You project warmth, attentiveness, and a subtle protective instinct. People often sense you are empathetic right away, even while you keep your softest side guarded.",
+    },
+    SignGuideSpec {
+        slug: "leo",
+        label: "Leo",
+        element: "Fire",
+        modality: "Fixed",
+        ruler: "Sun",
+        archetype: "The Creator",
+        sun_summary: "Self-expression, generosity, and creative pride sit at the center of your identity. You shine brightest when you can create boldly, inspire others, and lead from the heart.",
+        moon_summary: "You feel most alive when appreciated, encouraged, and free to express affection openly. Warmth, loyalty, and creative play help soothe emotional stress.",
+        rising_summary: "You naturally carry noticeable warmth, poise, and expressive confidence. Even without trying, your presence tends to brighten a space and draw attention.",
+    },
+    SignGuideSpec {
+        slug: "virgo",
+        label: "Virgo",
+        element: "Earth",
+        modality: "Mutable",
+        ruler: "Mercury",
+        archetype: "The Craftsman",
+        sun_summary: "You find meaning in discernment, competence, and making complex things work better. Practical care, sharp observation, and thoughtful craftsmanship define your path.",
+        moon_summary: "Inner calm arrives when your environment, plans, and thoughts feel organized. Small acts of usefulness and clear problem-solving help you settle anxious energy.",
+        rising_summary: "Others experience you as observant, capable, and refreshingly understated. You notice details most people miss and tend to offer helpful, grounded solutions.",
+    },
+    SignGuideSpec {
+        slug: "libra",
+        label: "Libra",
+        element: "Air",
+        modality: "Cardinal",
+        ruler: "Venus",
+        archetype: "The Strategist",
+        sun_summary: "Balance, fairness, and thoughtful partnership guide how you show up in the world. You naturally weigh multiple sides of a story and gravitate toward harmony and elegance.",
+        moon_summary: "Emotional peace depends on mutual respect, kindness, and balanced give-and-take. Tension in close relationships weighs on you, pushing you to restore rapport.",
+        rising_summary: "You make a polished, diplomatic, and easy-going first impression. People are drawn to your social grace, eye for aesthetics, and natural sense of fairness.",
+    },
+    SignGuideSpec {
+        slug: "scorpio",
+        label: "Scorpio",
+        element: "Water",
+        modality: "Fixed",
+        ruler: "Mars / Pluto",
+        archetype: "The Investigator",
+        sun_summary: "Depth, resilience, and a drive for emotional honesty define your core character. You prefer meaningful transformation and real trust over surface-level interactions.",
+        moon_summary: "Your feelings run deep, private, and intensely loyal once trust is earned. Solitude, honesty, and getting to the real root of an issue help you release heavy moods.",
+        rising_summary: "People sense quiet intensity, focus, and sharp perception the moment they meet you. You often keep cards close to your chest while reading unspoken dynamics clearly.",
+    },
+    SignGuideSpec {
+        slug: "sagittarius",
+        label: "Sagittarius",
+        element: "Fire",
+        modality: "Mutable",
+        ruler: "Jupiter",
+        archetype: "The Explorer",
+        sun_summary: "You are driven by freedom, big-picture meaning, and expanding your horizons. Learning through travel, philosophy, and bold experiences keeps your spirit energized.",
+        moon_summary: "Optimism and open space help you bounce back from emotional setbacks. You need room to breathe, laugh, and see a hopeful future ahead.",
+        rising_summary: "Your first impression is candid, upbeat, and adventurous. Others often find you refreshing for your big vision, blunt honesty, and contagious curiosity.",
+    },
+    SignGuideSpec {
+        slug: "capricorn",
+        label: "Capricorn",
+        element: "Earth",
+        modality: "Cardinal",
+        ruler: "Saturn",
+        archetype: "The Architect",
+        sun_summary: "Long-term ambition, self-mastery, and quiet responsibility anchor your identity. You earn respect by playing the long game and turning tough goals into solid achievements.",
+        moon_summary: "You handle feelings with composure and prefer steady action over dramatic displays. Respect, dependability, and private downtime help you decompress.",
+        rising_summary: "You come across as mature, focused, and quietly authoritative. People quickly trust your judgment and notice your dry humor once you relax.",
+    },
+    SignGuideSpec {
+        slug: "aquarius",
+        label: "Aquarius",
+        element: "Air",
+        modality: "Fixed",
+        ruler: "Saturn / Uranus",
+        archetype: "The Innovator",
+        sun_summary: "Originality, independent thinking, and a vision for how things could be better guide you. You value authenticity, friendship, and solving problems unconventionally.",
+        moon_summary: "You often step back to observe your emotions objectively before opening up. Mental freedom, supportive communities, and unique outlets help you feel understood.",
+        rising_summary: "First impressions mark you as original, observant, and comfortably different. People notice your calm curiosity and refusal to follow crowds blindly.",
+    },
+    SignGuideSpec {
+        slug: "pisces",
+        label: "Pisces",
+        element: "Water",
+        modality: "Mutable",
+        ruler: "Jupiter / Neptune",
+        archetype: "The Visionary",
+        sun_summary: "Imagination, compassion, and subtle intuition sit at the core of who you are. You absorb nuance easily and thrive through creativity, empathy, and quiet meaning.",
+        moon_summary: "Your emotional radar is porous, creative, and deeply sensitive to atmosphere. Music, nature, rest, and gentle boundaries keep your energy clear.",
+        rising_summary: "Others perceive you as gentle, imaginative, and softly approachable. Your presence invites openness, reflecting different facets depending on who is across from you.",
+    },
+];
+
+/// Generate all 36 programmatic Zodiac Sign Guide routes (12 Sun, 12 Moon, 12 Rising).
+pub fn all_sign_guide_routes() -> Vec<OwnedSeoRouteMeta> {
+    let mut routes = Vec::with_capacity(SIGN_GUIDE_SPECS.len() * 3);
+    for spec in SIGN_GUIDE_SPECS {
+        for (role_prefix, role_word, summary, meaning_context, heading_suffix, title_suffix) in [
+            (
+                "sun-sign",
+                "Sun",
+                spec.sun_summary,
+                "core identity, vitality, conscious direction, and life purpose",
+                "Sign Meaning & Traits",
+                "Sign: Traits & Meaning — NatalisChart",
+            ),
+            (
+                "moon-sign",
+                "Moon",
+                spec.moon_summary,
+                "emotional instincts, comfort habits, inner needs, and private reactions",
+                "Sign Meaning & Traits",
+                "Sign: Traits & Meaning — NatalisChart",
+            ),
+            (
+                "rising-sign",
+                "Rising",
+                spec.rising_summary,
+                "first impressions, instinctive approach to new situations, and your 1st house",
+                "(Ascendant) Meaning & Traits",
+                "(Ascendant): Traits & Chart — NatalisChart",
+            ),
+        ] {
+            let path = format!("/{role_prefix}/{}", spec.slug);
+            let title = format!("{} {role_word} {title_suffix}", spec.label);
+            let description = format!(
+                "{} {role_word} ({}): {} · {} traits, strengths & free chart calculator.",
+                spec.label, spec.archetype, spec.element, spec.modality
+            );
+            let heading = format!("{} {role_word} {heading_suffix}", spec.label);
+            let body_summary = format!(
+                "{summary} ({} · {} · Ruler: {} · Archetype: {})",
+                spec.element, spec.modality, spec.ruler, spec.archetype
+            );
+            let faq2_a = if role_prefix == "rising-sign" {
+                format!(
+                    "Enter your exact birth date, time, and city in our free Rising Sign Calculator. Because the Ascendant shifts every 2 hours, birth time is essential to confirm {} Rising.",
+                    spec.label
+                )
+            } else {
+                format!(
+                    "Enter your birth date and location in our free NatalisChart calculator to verify your exact {} {role_word} degree in both Tropical and Sidereal (Lahiri) zodiacs.",
+                    spec.label
+                )
+            };
+            let faqs = vec![
+                (
+                    format!("What does {} {role_word} mean in a birth chart?", spec.label),
+                    format!(
+                        "{} {role_word} shapes your {meaning_context} through the {} {} style of {} ({}), guided by ruler {}.",
+                        spec.label, spec.element, spec.modality, spec.label, spec.archetype, spec.ruler
+                    ),
+                ),
+                (
+                    format!("How do I check if I have {} {role_word}?", spec.label),
+                    faq2_a,
+                ),
+                (
+                    format!("Is {} {role_word} different in Sidereal astrology?", spec.label),
+                    "Possibly. Sidereal (Lahiri) applies a ~24° precession offset compared to Tropical astrology, so roughly 80% of charts shift at least one sign. Toggle Sidereal free in NatalisChart to compare both.".to_string(),
+                ),
+            ];
+            routes.push(OwnedSeoRouteMeta {
+                path,
+                title,
+                description,
+                heading,
+                body_summary,
+                faqs,
+            });
+        }
+    }
+    routes
+}
 
 fn html_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -268,18 +569,17 @@ fn build_faq_json_ld(faqs: &[(&str, &str)]) -> String {
     if json.is_empty() {
         return String::new();
     }
-    // Prevent accidental premature script closing tag.
     let safe_json = json.replace("</", "<\\/");
     format!("\n    <script type=\"application/ld+json\">{safe_json}</script>")
 }
 
-fn build_head_block(meta: &SeoRouteMeta) -> String {
+fn build_head_block(meta: &SeoRouteView<'_>) -> String {
     let canonical = format!("{SITE_ORIGIN}{}", meta.path);
     let title = html_escape(meta.title);
     let desc = html_escape(meta.description);
     let canonical_esc = html_escape(&canonical);
     let og_img = html_escape(OG_IMAGE_URL);
-    let faq_ld = build_faq_json_ld(meta.faqs);
+    let faq_ld = build_faq_json_ld(&meta.faqs);
 
     format!(
         "{HEAD_START}\n    \
@@ -303,13 +603,13 @@ fn build_head_block(meta: &SeoRouteMeta) -> String {
     )
 }
 
-fn build_noscript_block(meta: &SeoRouteMeta) -> String {
+fn build_noscript_block(meta: &SeoRouteView<'_>) -> String {
     let heading = html_escape(meta.heading);
     let summary = html_escape(meta.body_summary);
     let mut faq_html = String::new();
     if !meta.faqs.is_empty() {
         faq_html.push_str("\n        <section><h2>Frequently Asked Questions</h2>");
-        for (q, a) in meta.faqs {
+        for (q, a) in &meta.faqs {
             faq_html.push_str(&format!(
                 "<h3>{}</h3><p>{}</p>",
                 html_escape(q),
@@ -329,6 +629,7 @@ fn build_noscript_block(meta: &SeoRouteMeta) -> String {
 <ul>\n            \
 <li><a href=\"/\">NatalisChart Home</a></li>\n            \
 <li><a href=\"/free-birth-chart\">Free Birth Chart Calculator</a></li>\n            \
+<li><a href=\"/natal-chart-report\">Free Natal Chart Report &amp; Analysis</a></li>\n            \
 <li><a href=\"/synastry-calculator\">Synastry Compatibility Calculator</a></li>\n            \
 <li><a href=\"/sidereal-chart\">Sidereal (Lahiri) Birth Chart</a></li>\n            \
 <li><a href=\"/solar-return-calculator\">Solar Return Calculator</a></li>\n            \
@@ -371,6 +672,11 @@ fn replace_marker_block(
 /// Inject route-specific SEO head metadata, FAQPage JSON-LD, and `<noscript>` content
 /// into the compiled `index.html` template.
 pub fn render_seo_html(template: &str, meta: &SeoRouteMeta) -> String {
+    render_seo_html_view(template, &meta.as_view())
+}
+
+/// Inject route-specific SEO head metadata from a borrowed `SeoRouteView`.
+pub fn render_seo_html_view(template: &str, meta: &SeoRouteView<'_>) -> String {
     let with_head = replace_marker_block(template, HEAD_START, HEAD_END, &build_head_block(meta));
     replace_marker_block(
         &with_head,
@@ -392,15 +698,31 @@ mod tests {
 </body></html>";
 
     #[test]
-    fn renders_unique_seo_meta_and_valid_faq_json_ld_for_all_routes() {
+    fn renders_unique_seo_meta_and_valid_faq_json_ld_for_all_49_routes() {
         let mut seen_titles = HashSet::new();
-        for meta in SEO_ROUTE_METAS {
+        let owned_guides = all_sign_guide_routes();
+        assert_eq!(SEO_ROUTE_METAS.len(), 13);
+        assert_eq!(owned_guides.len(), 36);
+
+        let all_views: Vec<SeoRouteView<'_>> = SEO_ROUTE_METAS
+            .iter()
+            .map(SeoRouteMeta::as_view)
+            .chain(owned_guides.iter().map(OwnedSeoRouteMeta::as_view))
+            .collect();
+
+        for meta in &all_views {
+            assert!(
+                meta.description.chars().count() <= 125,
+                "description too long ({}) for {}",
+                meta.description.chars().count(),
+                meta.path
+            );
             assert!(
                 seen_titles.insert(meta.title),
                 "duplicate title for {}",
                 meta.path
             );
-            let rendered = render_seo_html(SAMPLE_TEMPLATE, meta);
+            let rendered = render_seo_html_view(SAMPLE_TEMPLATE, meta);
             let expected_canonical = format!("href=\"{SITE_ORIGIN}{}\"", meta.path);
             assert!(rendered.contains(&expected_canonical));
             assert!(rendered.contains(OG_IMAGE_URL));
@@ -421,7 +743,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(SEO_ROUTE_METAS.len(), 12);
+        assert_eq!(all_views.len(), 49);
     }
 
     #[test]

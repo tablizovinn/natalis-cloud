@@ -65,6 +65,12 @@ import {
 import { LegalPage } from './components/LegalPage';
 import { PricingPage } from './components/PricingPage';
 import { AdminDashboard } from './components/AdminDashboard';
+import { SignGuidePage } from './components/SignGuidePage';
+import {
+  applySignGuideDocumentMeta,
+  matchSignGuideRoute,
+  type SignGuideRoute,
+} from './utils/signGuides';
 import {
   BigThreeCard,
   HomeShowcaseSection,
@@ -195,8 +201,15 @@ export function App() {
     () => (typeof window !== 'undefined' ? matchLegalRoute(window.location.pathname) : null),
     [],
   );
+  const initialSignGuideRoute = useMemo(
+    () => (typeof window !== 'undefined' ? matchSignGuideRoute(window.location.pathname) : null),
+    [],
+  );
   const [seoRoute, setSeoRoute] = useState<SeoRouteConfig | null>(initialSeoRoute);
   const [legalRoute, setLegalRoute] = useState<LegalRouteConfig | null>(initialLegalRoute);
+  const [signGuideRoute, setSignGuideRoute] = useState<SignGuideRoute | null>(
+    initialSignGuideRoute,
+  );
   const [pricingRoute, setPricingRoute] = useState<boolean>(
     () => typeof window !== 'undefined' && isPricingPath(window.location.pathname),
   );
@@ -447,15 +460,17 @@ export function App() {
       document.title = 'Admin Console — NatalisChart';
     } else if (pricingRoute) {
       applyDocumentMeta(
-        'Pricing — NatalisChart',
-        'Transparent pricing for NatalisChart (natalischart.com): Free Swiss Ephemeris birth chart calculator, Natalis Pro ($9.99/mo or $79/yr), and $4.99 One-Time Chart Pass.',
+        'Pricing — NatalisChart (Free, $4.99 Chart Pass & Pro Plans)',
+        'Free birth chart calculator, $4.99 One-Time Chart Pass (no subscription), or Natalis Pro ($9.99/mo or $79/yr).',
         '/pricing',
       );
       recordAnalyticsEvent('page:pricing');
+    } else if (signGuideRoute) {
+      applySignGuideDocumentMeta(signGuideRoute);
     } else {
       applySeoDocumentMeta(seoRoute);
     }
-  }, [seoRoute, legalRoute, pricingRoute, adminRoute]);
+  }, [seoRoute, legalRoute, pricingRoute, adminRoute, signGuideRoute]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -463,11 +478,18 @@ export function App() {
       const nextPricing = !nextAdmin && isPricingPath(window.location.pathname);
       const nextLegal =
         nextAdmin || nextPricing ? null : matchLegalRoute(window.location.pathname);
+      const nextSignGuide =
+        nextAdmin || nextPricing || nextLegal
+          ? null
+          : matchSignGuideRoute(window.location.pathname);
       setAdminRoute(nextAdmin);
       setPricingRoute(nextPricing);
       setLegalRoute(nextLegal);
+      setSignGuideRoute(nextSignGuide);
       const next =
-        nextAdmin || nextPricing || nextLegal ? null : matchSeoRoute(window.location.pathname);
+        nextAdmin || nextPricing || nextLegal || nextSignGuide
+          ? null
+          : matchSeoRoute(window.location.pathname);
       setSeoRoute(next);
       if (next) {
         setActiveEngine(next.engine);
@@ -483,15 +505,19 @@ export function App() {
     const nextAdmin = isAdminPath(path);
     const nextPricing = !nextAdmin && isPricingPath(path);
     const nextLegal = nextAdmin || nextPricing ? null : matchLegalRoute(path);
+    const nextSignGuide =
+      nextAdmin || nextPricing || nextLegal ? null : matchSignGuideRoute(path);
     setAdminRoute(nextAdmin);
     setPricingRoute(nextPricing);
     setLegalRoute(nextLegal);
-    const next = nextAdmin || nextPricing || nextLegal ? null : matchSeoRoute(path);
+    setSignGuideRoute(nextSignGuide);
+    const next =
+      nextAdmin || nextPricing || nextLegal || nextSignGuide ? null : matchSeoRoute(path);
     setSeoRoute(next);
     if (next) {
       setActiveEngine(next.engine);
       setActiveSection('chart');
-    } else if (!nextLegal && !nextPricing && !nextAdmin) {
+    } else if (!nextLegal && !nextPricing && !nextAdmin && !nextSignGuide) {
       setActiveEngine('natal');
       setActiveSection('chart');
     }
@@ -787,11 +813,12 @@ export function App() {
                 disabled={disabled}
                 className={isActive ? 'top-nav-tab top-nav-tab-active' : 'top-nav-tab'}
                 onClick={() => {
-                  if (pricingRoute || legalRoute || adminRoute) {
+                  if (pricingRoute || legalRoute || adminRoute || signGuideRoute) {
                     window.history.pushState({}, '', '/');
                     setPricingRoute(false);
                     setAdminRoute(false);
                     setLegalRoute(null);
+                    setSignGuideRoute(null);
                     setSeoRoute(null);
                   }
                   setActiveSection(tab.id);
@@ -908,6 +935,10 @@ export function App() {
             onNavigate={navigateSeoRoute}
             onOpenAuth={openAuthModal}
           />
+        </main>
+      ) : signGuideRoute ? (
+        <main className="legal-main">
+          <SignGuidePage route={signGuideRoute} onNavigate={navigateSeoRoute} />
         </main>
       ) : (
         <>
