@@ -50,11 +50,13 @@ import {
 } from './utils/seoRoutes';
 import {
   LEGAL_ROUTES,
+  LEGAL_SUPPORT_EMAIL,
   applyLegalDocumentMeta,
   matchLegalRoute,
   type LegalRouteConfig,
 } from './utils/legalRoutes';
 import { LegalPage } from './components/LegalPage';
+import { PricingPage } from './components/PricingPage';
 import type {
   AskEngine,
   AskFocusContext,
@@ -151,6 +153,10 @@ function prettyWord(s: string): string {
     .join(' ');
 }
 
+function isPricingPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, '') === '/pricing';
+}
+
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [account, setAccount] = useState<MeResponse | null>(null);
@@ -174,6 +180,9 @@ export function App() {
   );
   const [seoRoute, setSeoRoute] = useState<SeoRouteConfig | null>(initialSeoRoute);
   const [legalRoute, setLegalRoute] = useState<LegalRouteConfig | null>(initialLegalRoute);
+  const [pricingRoute, setPricingRoute] = useState<boolean>(
+    () => typeof window !== 'undefined' && isPricingPath(window.location.pathname),
+  );
   const initialNow = useMemo(() => nowLocalParts(), []);
   const [activeSection, setActiveSection] = useState<SectionTab>('chart');
   const [activeEngine, setActiveEngine] = useState<AskEngine>(initialSeoRoute?.engine ?? 'natal');
@@ -414,16 +423,30 @@ export function App() {
   useEffect(() => {
     if (legalRoute) {
       applyLegalDocumentMeta(legalRoute);
+    } else if (pricingRoute) {
+      document.title = 'Pricing — Natalis';
+      let meta = document.querySelector('meta[name="description"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'description');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute(
+        'content',
+        'Transparent pricing for Natalis: Free Swiss Ephemeris birth chart calculator, Natalis Pro ($9.99/mo or $79/yr), and $4.99 One-Time Chart Pass.',
+      );
     } else {
       applySeoDocumentMeta(seoRoute);
     }
-  }, [seoRoute, legalRoute]);
+  }, [seoRoute, legalRoute, pricingRoute]);
 
   useEffect(() => {
     const onPopState = () => {
-      const nextLegal = matchLegalRoute(window.location.pathname);
+      const nextPricing = isPricingPath(window.location.pathname);
+      const nextLegal = nextPricing ? null : matchLegalRoute(window.location.pathname);
+      setPricingRoute(nextPricing);
       setLegalRoute(nextLegal);
-      const next = nextLegal ? null : matchSeoRoute(window.location.pathname);
+      const next = nextPricing || nextLegal ? null : matchSeoRoute(window.location.pathname);
       setSeoRoute(next);
       if (next) {
         setActiveEngine(next.engine);
@@ -436,14 +459,16 @@ export function App() {
 
   const navigateSeoRoute = useCallback((path: string) => {
     window.history.pushState({}, '', path);
-    const nextLegal = matchLegalRoute(path);
+    const nextPricing = isPricingPath(path);
+    const nextLegal = nextPricing ? null : matchLegalRoute(path);
+    setPricingRoute(nextPricing);
     setLegalRoute(nextLegal);
-    const next = nextLegal ? null : matchSeoRoute(path);
+    const next = nextPricing || nextLegal ? null : matchSeoRoute(path);
     setSeoRoute(next);
     if (next) {
       setActiveEngine(next.engine);
       setActiveSection('chart');
-    } else if (!nextLegal) {
+    } else if (!nextLegal && !nextPricing) {
       setActiveEngine('natal');
       setActiveSection('chart');
     }
@@ -740,6 +765,21 @@ export function App() {
         </nav>
 
         <div className="header-right-controls">
+          <a
+            href="/pricing"
+            className={
+              pricingRoute
+                ? 'btn-chip btn-chip-active no-print pricing-nav-link'
+                : 'btn-chip no-print pricing-nav-link'
+            }
+            onClick={(e) => {
+              e.preventDefault();
+              navigateSeoRoute('/pricing');
+            }}
+          >
+            Pricing
+          </a>
+
           <button
             type="button"
             className={account ? 'account-pill account-pill-signed-in no-print' : 'account-pill no-print'}
@@ -770,6 +810,15 @@ export function App() {
       {legalRoute ? (
         <main className="legal-main">
           <LegalPage route={legalRoute} onNavigate={navigateSeoRoute} />
+        </main>
+      ) : pricingRoute ? (
+        <main className="legal-main pricing-main">
+          <PricingPage
+            isSignedIn={Boolean(account)}
+            isPro={accountIsPro}
+            onNavigate={navigateSeoRoute}
+            onOpenAuth={openAuthModal}
+          />
         </main>
       ) : (
         <>
@@ -1437,6 +1486,15 @@ export function App() {
               {r.shortLabel}
             </a>
           ))}
+          <a
+            href="/pricing"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateSeoRoute('/pricing');
+            }}
+          >
+            Pricing
+          </a>
           {LEGAL_ROUTES.map((r) => (
             <a
               key={r.path}
@@ -1449,6 +1507,7 @@ export function App() {
               {r.shortLabel}
             </a>
           ))}
+          <a href={`mailto:${LEGAL_SUPPORT_EMAIL}`}>Support: {LEGAL_SUPPORT_EMAIL}</a>
           <a href="https://github.com/tablizovinn/natalis-cloud" target="_blank" rel="noreferrer">
             Backend Source (AGPL-3.0)
           </a>

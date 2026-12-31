@@ -342,6 +342,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         let index_file = dist_dir.join("index.html");
         if dist_dir.is_dir() && index_file.is_file() {
             for spa_path in [
+                "/pricing",
                 "/free-birth-chart",
                 "/synastry-calculator",
                 "/sidereal-chart",
