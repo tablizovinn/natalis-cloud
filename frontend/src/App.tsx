@@ -42,7 +42,12 @@ import {
   downloadChartSvg,
   downloadReportMarkdown,
 } from './utils/export';
-import { downloadNatalShareCard } from './utils/shareCards';
+import {
+  downloadBigThreeShareCard,
+  downloadNatalShareCard,
+  type BigThreeShareFormat,
+} from './utils/shareCards';
+import { extractBigThree } from './utils/bigThreeCopy';
 import {
   SEO_ROUTES,
   applyDocumentMeta,
@@ -924,6 +929,47 @@ export function App() {
               <div className="seo-intro-copy">
                 <h2>{seoRoute.heading}</h2>
                 <p className="muted">{seoRoute.lead}</p>
+                {seoRoute.highlightRole && chart && (() => {
+                  const big3 = extractBigThree(chart);
+                  let labelText: string;
+                  if (seoRoute.highlightRole === 'rising') {
+                    labelText = big3.rising
+                      ? `Your Rising Sign: ${big3.rising.copy.glyph} ${big3.rising.copy.label} (${big3.rising.formattedPosition})`
+                      : 'Enter your exact birth time to reveal your Rising sign';
+                  } else if (seoRoute.highlightRole === 'moon') {
+                    labelText = big3.moon
+                      ? `Your Moon Sign: ${big3.moon.copy.glyph} ${big3.moon.copy.label} (${big3.moon.formattedPosition})`
+                      : 'Calculate your chart to reveal your Moon sign';
+                  } else {
+                    const parts: string[] = [];
+                    if (big3.sun) parts.push(`${big3.sun.copy.glyph} ${big3.sun.copy.label} Sun`);
+                    if (big3.moon) parts.push(`${big3.moon.copy.glyph} ${big3.moon.copy.label} Moon`);
+                    if (big3.rising) {
+                      parts.push(`${big3.rising.copy.glyph} ${big3.rising.copy.label} Rising`);
+                    }
+                    labelText = `Your Big Three: ${parts.join(' · ')}`;
+                  }
+                  return (
+                    <div className="seo-result-pill" role="status">
+                      <span>{labelText}</span>
+                      <button
+                        type="button"
+                        className="btn-chip btn-chip-active"
+                        onClick={() => {
+                          void downloadBigThreeShareCard(chart, 'story').then((ok) => {
+                            setExportStatus(
+                              ok
+                                ? 'Downloaded Big Three Story Card (9:16) PNG.'
+                                : 'Big Three Share Card export failed.',
+                            );
+                          });
+                        }}
+                      >
+                        Download Story Card
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
               <div className="seo-intro-links">
                 {SEO_ROUTES.map((r) => (
@@ -1572,16 +1618,18 @@ export function App() {
           {chart && (
             <BigThreeCard
               chart={chart}
+              highlightRole={seoRoute?.highlightRole}
               onOpenAiReading={() => {
                 setActiveSection('ai');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              onDownloadShareCard={() => {
-                void downloadNatalShareCard('natalis-chart-wheel', chart).then((ok) => {
+              onDownloadBigThreeCard={(format: BigThreeShareFormat) => {
+                void downloadBigThreeShareCard(chart, format).then((ok) => {
+                  const label = format === 'story' ? 'Story Card (9:16)' : 'Square Card (1:1)';
                   setExportStatus(
                     ok
-                      ? 'Downloaded 1080×1920 vertical Share Card PNG.'
-                      : 'Share Card export failed.',
+                      ? `Downloaded Big Three ${label} PNG.`
+                      : `Big Three ${label} export failed.`,
                   );
                 });
               }}

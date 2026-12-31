@@ -4795,3 +4795,26 @@ button {
 .auth-legacy-login-toggle:hover {
   color: var(--accent-gold, #f5cb5c);
 }
+
+/* Highlighted Big Three card & instant SEO calculator result pill */
+.big-three-card-highlighted {
+  border-color: rgba(245, 203, 92, 0.72);
+  box-shadow:
+    0 0 0 1px rgba(245, 203, 92, 0.28),
+    0 8px 24px rgba(245, 203, 92, 0.1);
+}
+
+.seo-result-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+  padding: 0.5rem 0.75rem 0.5rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 203, 92, 0.42);
+  background: rgba(245, 203, 92, 0.08);
+  color: #ffe08a;
+  font-size: 0.88rem;
+  font-weight: 600;
+}

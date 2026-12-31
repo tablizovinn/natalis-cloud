@@ -342,7 +342,7 @@ pub async fn admin_overview_handler(
             day::TEXT AS day,
             COALESCE(SUM(count) FILTER (WHERE event_key LIKE 'chart:%'), 0)::BIGINT AS charts,
             COALESCE(SUM(count) FILTER (WHERE event_key LIKE 'ai:%'), 0)::BIGINT AS ai_calls,
-            COALESCE(SUM(count) FILTER (WHERE event_key LIKE 'auth:signup_%'), 0)::BIGINT AS signups,
+            COALESCE(SUM(count) FILTER (WHERE event_key IN ('auth:signup_email', 'auth:login_google')), 0)::BIGINT AS signups,
             COALESCE(SUM(count) FILTER (WHERE event_key = 'billing:checkout_started'), 0)::BIGINT AS checkouts
         FROM daily_analytics
         WHERE day >= CURRENT_DATE - INTERVAL '14 days'

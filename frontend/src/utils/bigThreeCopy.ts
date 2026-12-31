@@ -18,7 +18,7 @@ export interface SignBigThreeCopy {
 export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> = {
   aries: {
     label: 'Aries',
-    glyph: '♈',
+    glyph: '♈\uFE0E',
     element: 'Fire',
     modality: 'Cardinal',
     archetype: 'The Pioneer',
@@ -28,7 +28,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   taurus: {
     label: 'Taurus',
-    glyph: '♉',
+    glyph: '♉\uFE0E',
     element: 'Earth',
     modality: 'Fixed',
     archetype: 'The Builder',
@@ -38,7 +38,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   gemini: {
     label: 'Gemini',
-    glyph: '♊',
+    glyph: '♊\uFE0E',
     element: 'Air',
     modality: 'Mutable',
     archetype: 'The Connector',
@@ -48,7 +48,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   cancer: {
     label: 'Cancer',
-    glyph: '♋',
+    glyph: '♋\uFE0E',
     element: 'Water',
     modality: 'Cardinal',
     archetype: 'The Protector',
@@ -58,7 +58,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   leo: {
     label: 'Leo',
-    glyph: '♌',
+    glyph: '♌\uFE0E',
     element: 'Fire',
     modality: 'Fixed',
     archetype: 'The Creator',
@@ -68,7 +68,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   virgo: {
     label: 'Virgo',
-    glyph: '♍',
+    glyph: '♍\uFE0E',
     element: 'Earth',
     modality: 'Mutable',
     archetype: 'The Craftsman',
@@ -78,7 +78,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   libra: {
     label: 'Libra',
-    glyph: '♎',
+    glyph: '♎\uFE0E',
     element: 'Air',
     modality: 'Cardinal',
     archetype: 'The Strategist',
@@ -88,7 +88,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   scorpio: {
     label: 'Scorpio',
-    glyph: '♏',
+    glyph: '♏\uFE0E',
     element: 'Water',
     modality: 'Fixed',
     archetype: 'The Investigator',
@@ -98,7 +98,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   sagittarius: {
     label: 'Sagittarius',
-    glyph: '♐',
+    glyph: '♐\uFE0E',
     element: 'Fire',
     modality: 'Mutable',
     archetype: 'The Explorer',
@@ -108,7 +108,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   capricorn: {
     label: 'Capricorn',
-    glyph: '♑',
+    glyph: '♑\uFE0E',
     element: 'Earth',
     modality: 'Cardinal',
     archetype: 'The Architect',
@@ -118,7 +118,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   aquarius: {
     label: 'Aquarius',
-    glyph: '♒',
+    glyph: '♒\uFE0E',
     element: 'Air',
     modality: 'Fixed',
     archetype: 'The Innovator',
@@ -128,7 +128,7 @@ export const BIG_THREE_BY_SIGN: Readonly<Record<ZodiacSign, SignBigThreeCopy>> =
   },
   pisces: {
     label: 'Pisces',
-    glyph: '♓',
+    glyph: '♓\uFE0E',
     element: 'Water',
     modality: 'Mutable',
     archetype: 'The Visionary',

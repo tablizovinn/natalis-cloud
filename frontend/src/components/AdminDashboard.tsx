@@ -42,6 +42,14 @@ function shortTimestamp(raw: string | null): string {
   return raw.slice(0, 19).replace('T', ' ');
 }
 
+function escapeCsvCell(value: string | number | boolean | null | undefined): string {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -118,6 +126,57 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       setBusyUserId(null);
     }
   };
+
+  const exportUsersCsv = useCallback(() => {
+    const headers = [
+      'email',
+      'display_name',
+      'tier',
+      'email_verified',
+      'vault_count',
+      'free_previews_used',
+      'pro_reports_used',
+      'ask_messages_used',
+      'report_credits',
+      'ask_credits',
+      'sub_provider',
+      'sub_plan',
+      'sub_status',
+      'sub_period_end',
+      'created_at',
+    ];
+    const rows = users.map((u) =>
+      [
+        u.email,
+        u.display_name,
+        u.tier,
+        u.email_verified,
+        u.vault_count,
+        u.free_previews_used,
+        u.pro_reports_used,
+        u.ask_messages_used,
+        u.report_credits,
+        u.ask_credits,
+        u.sub_provider ?? '',
+        u.sub_plan ?? '',
+        u.sub_status ?? '',
+        u.sub_period_end ?? '',
+        u.created_at,
+      ]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `natalis-users-${overview?.period_ym ?? 'export'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [users, overview?.period_ym]);
 
   const funnel = overview?.funnel_30d ?? {};
   const totalCharts30d =
@@ -384,6 +443,14 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               onChange={(e) => setUserSearch(e.target.value)}
             />
             <span className="muted mono">{users.length} users shown</span>
+            <button
+              type="button"
+              className="btn-chip"
+              disabled={users.length === 0}
+              onClick={exportUsersCsv}
+            >
+              Export CSV
+            </button>
           </div>
 
           <div className="admin-table-wrap">
@@ -631,7 +698,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           </section>
 
           <section className="admin-panel">
-            <h3>Recommended Staging Setup (`staging.natalischart.com`)</h3>
+            <h3>
+              Recommended Staging Setup (<code>staging.natalischart.com</code>)
+            </h3>
             <p className="muted" style={{ fontSize: '0.86rem', lineHeight: 1.6 }}>
               1. Create a <code>staging</code> branch on GitHub and attach a Railway{' '}
               <strong>staging</strong> environment with its own PostgreSQL database.

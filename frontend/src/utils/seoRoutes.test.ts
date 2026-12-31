@@ -4,12 +4,24 @@ import { describe, expect, it } from 'vitest';
 import { SEO_ROUTES, matchSeoRoute } from './seoRoutes';
 
 describe('seoRoutes', () => {
-  it('matches all 4 dedicated calculator landing paths and ignores trailing slashes', () => {
-    expect(SEO_ROUTES).toHaveLength(4);
+  it('matches all 7 dedicated calculator landing paths and ignores trailing slashes', () => {
+    expect(SEO_ROUTES).toHaveLength(7);
     expect(matchSeoRoute('/free-birth-chart')?.engine).toBe('natal');
     expect(matchSeoRoute('/synastry-calculator/')?.engine).toBe('synastry');
     expect(matchSeoRoute('/sidereal-chart')?.zodiacMode).toBe('sidereal_lahiri');
     expect(matchSeoRoute('/solar-return-calculator')?.engine).toBe('solar_return');
+    expect(matchSeoRoute('/rising-sign-calculator')).toMatchObject({
+      engine: 'natal',
+      highlightRole: 'rising',
+    });
+    expect(matchSeoRoute('/moon-sign-calculator/')).toMatchObject({
+      engine: 'natal',
+      highlightRole: 'moon',
+    });
+    expect(matchSeoRoute('/big-three-calculator')).toMatchObject({
+      engine: 'natal',
+      highlightRole: 'big_three',
+    });
     expect(matchSeoRoute('/')).toBeNull();
     expect(matchSeoRoute('/unknown')).toBeNull();
   });

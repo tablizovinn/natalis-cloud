@@ -62,19 +62,22 @@ export function WelcomeHeroStrip({
 
 interface BigThreeCardProps {
   chart: NatalChart;
+  highlightRole?: 'rising' | 'moon' | 'big_three';
   onOpenAiReading: () => void;
-  onDownloadShareCard: () => void;
+  onDownloadBigThreeCard: (format: 'story' | 'square') => void;
 }
 
 export function BigThreeCard({
   chart,
+  highlightRole,
   onOpenAiReading,
-  onDownloadShareCard,
+  onDownloadBigThreeCard,
 }: BigThreeCardProps) {
   const { sun, moon, rising } = extractBigThree(chart);
   if (!sun && !moon && !rising) return null;
 
   const items = [sun, moon].filter((x): x is NonNullable<typeof x> => x !== null);
+  const isRisingHighlighted = highlightRole === 'big_three' || highlightRole === 'rising';
 
   return (
     <section
@@ -90,9 +93,16 @@ export function BigThreeCard({
           <button
             type="button"
             className="btn-chip"
-            onClick={onDownloadShareCard}
+            onClick={() => onDownloadBigThreeCard('story')}
           >
-            Share Card
+            Story Card (9:16)
+          </button>
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={() => onDownloadBigThreeCard('square')}
+          >
+            Square Card (1:1)
           </button>
           <button
             type="button"
@@ -105,30 +115,42 @@ export function BigThreeCard({
       </div>
 
       <div className="big-three-grid">
-        {items.map((item) => (
-          <article key={item.role} className="big-three-card">
-            <div className="big-three-card-top">
-              <span className="big-three-role">{item.heading}</span>
-              <span className="big-three-element">
-                {item.copy.element} &middot; {item.copy.modality}
-              </span>
-            </div>
-            <div className="big-three-sign-row">
-              <span className="big-three-glyph" aria-hidden="true">
-                {item.copy.glyph}
-              </span>
-              <div>
-                <div className="big-three-sign">{item.copy.label}</div>
-                <div className="big-three-meta mono">{item.formattedPosition}</div>
+        {items.map((item) => {
+          const isHighlighted = highlightRole === 'big_three' || highlightRole === item.role;
+          return (
+            <article
+              key={item.role}
+              className={
+                isHighlighted ? 'big-three-card big-three-card-highlighted' : 'big-three-card'
+              }
+            >
+              <div className="big-three-card-top">
+                <span className="big-three-role">{item.heading}</span>
+                <span className="big-three-element">
+                  {item.copy.element} &middot; {item.copy.modality}
+                </span>
               </div>
-            </div>
-            <div className="big-three-archetype">{item.copy.archetype} &mdash; {item.subtitle}</div>
-            <p className="big-three-text">{item.summary}</p>
-          </article>
-        ))}
+              <div className="big-three-sign-row">
+                <span className="big-three-glyph" aria-hidden="true">
+                  {item.copy.glyph}
+                </span>
+                <div>
+                  <div className="big-three-sign">{item.copy.label}</div>
+                  <div className="big-three-meta mono">{item.formattedPosition}</div>
+                </div>
+              </div>
+              <div className="big-three-archetype">{item.copy.archetype} &mdash; {item.subtitle}</div>
+              <p className="big-three-text">{item.summary}</p>
+            </article>
+          );
+        })}
 
         {rising ? (
-          <article className="big-three-card">
+          <article
+            className={
+              isRisingHighlighted ? 'big-three-card big-three-card-highlighted' : 'big-three-card'
+            }
+          >
             <div className="big-three-card-top">
               <span className="big-three-role">{rising.heading}</span>
               <span className="big-three-element">
@@ -150,7 +172,13 @@ export function BigThreeCard({
             <p className="big-three-text">{rising.summary}</p>
           </article>
         ) : (
-          <article className="big-three-card big-three-card-muted">
+          <article
+            className={
+              isRisingHighlighted
+                ? 'big-three-card big-three-card-muted big-three-card-highlighted'
+                : 'big-three-card big-three-card-muted'
+            }
+          >
             <div className="big-three-card-top">
               <span className="big-three-role">Rising Sign</span>
               <span className="big-three-element">Birth Time Required</span>

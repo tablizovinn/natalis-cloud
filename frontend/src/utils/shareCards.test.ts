@@ -2,7 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 import type { NatalChart, SynastryChart } from '../types/chart';
-import { buildNatalShareCardData, buildSynastryShareCardData } from './shareCards';
+import {
+  buildBigThreeShareCardData,
+  buildNatalShareCardData,
+  buildSynastryShareCardData,
+} from './shareCards';
 
 function makeNatal(unknownTime = false): NatalChart {
   return {
@@ -195,5 +199,31 @@ describe('shareCards data builders', () => {
     expect(card.stats[0]?.value).toBe('43');
     expect(card.doubleWhammies[0]).toContain('Mars');
     expect(card.topAspects[0]).toContain('0.30°');
+  });
+
+  it('builds Big Three share card data for known and unknown birth times', () => {
+    const known = buildBigThreeShareCardData(makeNatal(false));
+    expect(known.cards).toHaveLength(3);
+    expect(known.cards[0]?.role).toBe('sun');
+    expect(known.cards[0]?.glyph).toBe('♑\uFE0E');
+    expect(known.cards[0]?.archetype).toBe('The Architect');
+    expect(known.cards[1]?.role).toBe('moon');
+    expect(known.cards[1]?.archetype).toBe('The Investigator');
+    expect(known.cards[2]?.role).toBe('rising');
+    expect(known.cards[2]?.isUnknownTime).toBeUndefined();
+    expect(known.signatureTagline).toBe(
+      'The Architect Sun · The Investigator Moon · The Pioneer Rising',
+    );
+    expect(known.topPattern).toContain('Stellium in Aquarius');
+    expect(known.watermark).toContain('natalischart.com');
+    expect(
+      known.cards.every((c) => c.shortSummary.endsWith('.') && c.shortSummary.length <= c.summary.length),
+    ).toBe(true);
+
+    const unknown = buildBigThreeShareCardData(makeNatal(true));
+    expect(unknown.cards).toHaveLength(3);
+    expect(unknown.cards[2]?.role).toBe('rising');
+    expect(unknown.cards[2]?.isUnknownTime).toBe(true);
+    expect(unknown.signatureTagline).toBe('The Architect Sun · The Investigator Moon');
   });
 });

@@ -12,6 +12,7 @@ export interface SeoRouteConfig {
   lead: string;
   engine: AskEngine;
   zodiacMode?: ZodiacMode;
+  highlightRole?: 'rising' | 'moon' | 'big_three';
   shortLabel: string;
 }
 
@@ -56,6 +57,39 @@ export const SEO_ROUTES: readonly SeoRouteConfig[] = [
     lead: 'Solves your exact Sun Return instant via Newton-Raphson root-finding (< 0.001") with optional birthday relocation anywhere on Earth.',
     engine: 'solar_return',
     shortLabel: 'Solar Return',
+  },
+  {
+    path: '/rising-sign-calculator',
+    title: 'Free Rising Sign (Ascendant) Calculator — NatalisChart',
+    description:
+      'Find your exact Rising sign (Ascendant) degree, house cusps, and chart ruler using sub-arcsecond Swiss Ephemeris DE441 math and automatic timezone lookup.',
+    heading: 'Free Rising Sign (Ascendant) Calculator',
+    lead: 'Your Rising sign shifts roughly every 2 hours. Enter your exact birth date, time, and city for your true Ascendant degree, chart ruler, and shareable Big Three card.',
+    engine: 'natal',
+    highlightRole: 'rising',
+    shortLabel: 'Rising Sign',
+  },
+  {
+    path: '/moon-sign-calculator',
+    title: 'Free Moon Sign Calculator (Swiss Ephemeris) — NatalisChart',
+    description:
+      'Calculate your exact Moon sign, degree, lunar phase, and emotional archetype with NASA JPL DE441 precision across Tropical and Sidereal zodiacs.',
+    heading: 'Free Moon Sign Calculator',
+    lead: 'Discover your exact Moon sign, degree, and plain-English emotional archetype using sub-arcsecond Swiss Ephemeris calculations — even without an exact birth time.',
+    engine: 'natal',
+    highlightRole: 'moon',
+    shortLabel: 'Moon Sign',
+  },
+  {
+    path: '/big-three-calculator',
+    title: 'Free Sun, Moon & Rising (Big Three) Calculator — NatalisChart',
+    description:
+      'Instant Sun, Moon, and Rising sign calculator with plain-English archetype summaries, element balance, and downloadable Instagram Story (9:16) & Square (1:1) share cards.',
+    heading: 'Free Sun, Moon & Rising (Big Three) Calculator',
+    lead: 'See your complete Big Three — core Sun identity, inner Moon needs, and Rising first impression — plus downloadable Story (9:16) and Square (1:1) share cards.',
+    engine: 'natal',
+    highlightRole: 'big_three',
+    shortLabel: 'Big Three',
   },
 ];
 
