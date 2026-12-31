@@ -416,6 +416,77 @@ pub async fn send_resend_email(
     Ok(())
 }
 
+/// Send a 6-digit email verification code via Resend.
+///
+/// Returns `Ok(false)` when `RESEND_API_KEY` is not configured (so local dev does not crash).
+pub async fn send_verification_code_email(
+    client: &reqwest::Client,
+    config: &AlertsConfig,
+    to_email: &str,
+    display_name: &str,
+    code: &str,
+) -> Result<bool, AlertError> {
+    let Some(api_key) = config
+        .resend_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(false);
+    };
+
+    let greeting = if display_name.trim().is_empty() {
+        "there"
+    } else {
+        display_name.trim()
+    };
+    let safe_name = escape_html(greeting);
+    let safe_code = escape_html(code.trim());
+    let subject = format!("Your Natalis verification code: {}", code.trim());
+
+    let html = format!(
+        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#060913;color:#eef3ff;font-family:Inter,Segoe UI,Arial,sans-serif;\">\
+         <div style=\"max-width:480px;margin:0 auto;background:#0c1222;border:1px solid #26314c;border-radius:14px;padding:24px;text-align:center;\">\
+           <h2 style=\"margin:0 0 8px;color:#f5cb5c;\">&#10022; Verify your Natalis email</h2>\
+           <p style=\"margin:0 0 18px;color:#98abc9;font-size:14px;\">Hi {safe_name}, enter this 6-digit code in Natalis to unlock your free account:</p>\
+           <div style=\"display:inline-block;padding:12px 24px;border-radius:10px;background:#111b33;border:1px solid #f5cb5c;color:#f5cb5c;font-size:28px;font-weight:700;letter-spacing:0.25em;font-family:monospace;\">{safe_code}</div>\
+           <p style=\"margin:18px 0 0;color:#94a3b8;font-size:12px;\">This code expires in 15 minutes. If you didn&rsquo;t sign up for Natalis, you can safely ignore this email.</p>\
+         </div></body></html>"
+    );
+
+    let text = format!(
+        "Hi {greeting},\n\n\
+         Your Natalis verification code is: {}\n\n\
+         Enter this code in Natalis to verify your email address. It expires in 15 minutes.\n\
+         If you did not request this, you can safely ignore this email.",
+        code.trim()
+    );
+
+    let body = serde_json::json!({
+        "from": config.email_from,
+        "to": [to_email],
+        "subject": subject,
+        "html": html,
+        "text": text,
+    });
+
+    let resp = client
+        .post(&config.resend_api_url)
+        .bearer_auth(api_key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AlertError::Delivery(e.to_string()))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(AlertError::Delivery(format!("HTTP {status}: {body}")));
+    }
+
+    Ok(true)
+}
+
 /// Load a user's transit alert preference row (returning default disabled prefs if absent).
 pub async fn get_alert_pref(pool: &PgPool, user_id: Uuid) -> Result<TransitAlertPref, SaasError> {
     let row = sqlx::query(

@@ -21,12 +21,30 @@ export function SaasGateBanner({
   onOpenAccount,
   onTryFreePreview,
 }: SaasGateBannerProps) {
+  const isEmailUnverified = error.code === 'email_not_verified';
   const isAuthRequired =
     error.status === 401 ||
     error.code.includes('auth_required') ||
     error.code.includes('invalid_session');
-  const isProRequired = error.status === 403 || error.code.includes('pro_required');
+  const isProRequired = !isEmailUnverified && (error.status === 403 || error.code.includes('pro_required'));
   const isQuotaExceeded = error.status === 402 || error.code.includes('quota_exceeded');
+
+  if (isEmailUnverified) {
+    return (
+      <div className="alert alert-warning saas-gate-banner" role="alert">
+        <div>
+          <strong>Email verification required:</strong> {error.message}
+        </div>
+        {onOpenAccount && (
+          <div className="saas-gate-actions no-print">
+            <button type="button" className="btn-gold-outline" onClick={onOpenAccount}>
+              Enter 6-Digit Code
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (isAuthRequired) {
     return (

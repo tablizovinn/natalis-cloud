@@ -156,6 +156,7 @@ export function App() {
   const [account, setAccount] = useState<MeResponse | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalInitialTab, setAuthModalInitialTab] = useState<'login' | 'register'>('login');
+  const [authModalInitialError, setAuthModalInitialError] = useState<string | null>(null);
   const [chart, setChart] = useState<NatalChart | null>(null);
   const [transits, setTransits] = useState<TransitChart | null>(null);
   const [synastry, setSynastry] = useState<SynastryChart | null>(null);
@@ -221,11 +222,13 @@ export function App() {
   }, []);
 
   const openAuthModal = useCallback((mode: 'login' | 'register') => {
+    setAuthModalInitialError(null);
     setAuthModalInitialTab(mode);
     setAuthModalOpen(true);
   }, []);
 
   const openAccountModal = useCallback(() => {
+    setAuthModalInitialError(null);
     setAuthModalInitialTab('login');
     setAuthModalOpen(true);
   }, []);
@@ -378,6 +381,33 @@ export function App() {
       .catch(() => {
         setAccount(null);
       });
+
+    if (typeof window !== 'undefined' && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const authStatus = params.get('auth');
+      const authErr = params.get('auth_error');
+      if (authStatus || authErr) {
+        if (authErr) {
+          const messageMap: Record<string, string> = {
+            google_auth_cancelled: 'Google sign-in was cancelled.',
+            google_state_invalid: 'Google sign-in session expired. Please try again.',
+            disposable_email_not_allowed:
+              'Disposable or temporary email addresses are not allowed.',
+          };
+          setAuthModalInitialError(
+            messageMap[authErr] ?? 'Google sign-in could not be completed. Please try again.',
+          );
+          setAuthModalInitialTab('login');
+          setAuthModalOpen(true);
+        }
+        params.delete('auth');
+        params.delete('auth_error');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
+
     return () => controller.abort();
   }, []);
 
@@ -1437,8 +1467,12 @@ export function App() {
       <AuthModal
         open={authModalOpen}
         initialTab={authModalInitialTab}
+        initialError={authModalInitialError}
         account={account}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthModalInitialError(null);
+        }}
         onAuthSuccess={refreshAccount}
         onSignedOut={() => setAccount(null)}
         onRefreshAccount={refreshAccount}

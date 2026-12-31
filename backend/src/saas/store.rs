@@ -10,8 +10,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use subtle::ConstantTimeEq;
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Email verification OTP lifetime (15 minutes).
+pub const VERIFICATION_CODE_TTL_SECONDS: i64 = 15 * 60;
+/// Maximum wrong guesses allowed before an OTP is locked out until resent.
+pub const VERIFICATION_MAX_ATTEMPTS: i32 = 5;
+/// Minimum cooldown between resending verification emails (60 seconds).
+pub const VERIFICATION_RESEND_COOLDOWN_SECONDS: i64 = 60;
+
+/// Outcome of validating a 6-digit email verification code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyCodeOutcome {
+    Verified,
+    InvalidCode { attempts_left: i32 },
+    Expired,
+    TooManyAttempts,
+    NotFound,
+}
 
 /// Free-tier monthly AI Digest preview limit (Natal Section 1 only).
 pub const FREE_MONTHLY_PREVIEWS: i32 = 1;
@@ -58,6 +76,7 @@ pub struct UserRecord {
     pub tier: String,
     pub report_credits: i32,
     pub ask_credits: i32,
+    pub email_verified: bool,
 }
 
 impl UserRecord {
@@ -75,6 +94,7 @@ impl UserRecord {
             tier: self.tier.clone(),
             report_credits: self.report_credits,
             ask_credits: self.ask_credits,
+            email_verified: self.email_verified,
         }
     }
 }
@@ -88,6 +108,7 @@ pub struct PublicUser {
     pub tier: String,
     pub report_credits: i32,
     pub ask_credits: i32,
+    pub email_verified: bool,
 }
 
 /// Current-month usage counters for a user.
@@ -172,42 +193,325 @@ pub fn current_period_ym() -> String {
     format!("{:04}-{:02}", dt.year(), dt.month())
 }
 
-/// Insert a new email/password user account on the Free tier.
+/// Insert a new email/password user account on the Free tier, applying any monthly quota carryover.
 pub async fn create_user(
     pool: &PgPool,
     email: &str,
+    canonical_email: &str,
     password_hash: &str,
     display_name: &str,
+    email_verified: bool,
+    email_hmac: &str,
 ) -> Result<UserRecord, SaasError> {
     let id = Uuid::new_v4();
+    let mut tx = pool.begin().await?;
     let res = sqlx::query(
-        "INSERT INTO users (id, email, password_hash, display_name, tier, terms_accepted_at) \
-         VALUES ($1, $2, $3, $4, 'free', NOW()) \
-         RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits",
+        "INSERT INTO users \
+         (id, email, canonical_email, password_hash, display_name, tier, email_verified, terms_accepted_at) \
+         VALUES ($1, $2, $3, $4, $5, 'free', $6, NOW()) \
+         RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified",
     )
     .bind(id)
     .bind(email)
+    .bind(canonical_email)
     .bind(password_hash)
     .bind(display_name.trim())
-    .fetch_one(pool)
+    .bind(email_verified)
+    .fetch_one(&mut *tx)
     .await;
 
-    match res {
-        Ok(row) => Ok(row_to_user(&row)),
+    let user = match res {
+        Ok(row) => row_to_user(&row),
         Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
-            Err(SaasError::EmailAlreadyExists)
+            return Err(SaasError::EmailAlreadyExists);
         }
-        Err(other) => Err(SaasError::Database(other)),
-    }
+        Err(other) => return Err(SaasError::Database(other)),
+    };
+
+    apply_quota_carryover_tx(&mut tx, user.id, email_hmac).await?;
+    tx.commit().await?;
+    Ok(user)
 }
 
-/// Permanently delete a user account (cascading vault charts, usage ledger, subscriptions, and alert prefs).
-pub async fn delete_user(pool: &PgPool, user_id: Uuid) -> Result<(), SaasError> {
+/// Find, link, or create a verified Google OAuth 2.0 user atomically (applying quota carryover on create).
+pub async fn upsert_google_user(
+    pool: &PgPool,
+    google_sub: &str,
+    email: &str,
+    canonical_email: &str,
+    display_name: &str,
+    email_hmac: &str,
+) -> Result<UserRecord, SaasError> {
+    let mut tx = pool.begin().await?;
+
+    // 1. Existing user linked by google_sub.
+    if let Some(row) = sqlx::query(
+        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified \
+         FROM users WHERE google_sub = $1",
+    )
+    .bind(google_sub)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let existing = row_to_user(&row);
+        let updated = sqlx::query(
+            "UPDATE users SET \
+                 email_verified = TRUE, \
+                 display_name = CASE WHEN display_name = '' THEN $2 ELSE display_name END, \
+                 updated_at = NOW() \
+             WHERE id = $1 \
+             RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified",
+        )
+        .bind(existing.id)
+        .bind(display_name.trim())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(row_to_user(&updated));
+    }
+
+    // 2. Existing user with matching canonical email -> link google_sub and mark verified.
+    if let Some(row) = sqlx::query(
+        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified \
+         FROM users WHERE canonical_email = $1 OR email = $2 \
+         LIMIT 1",
+    )
+    .bind(canonical_email)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let existing = row_to_user(&row);
+        let updated = sqlx::query(
+            "UPDATE users SET \
+                 google_sub = $2, \
+                 email_verified = TRUE, \
+                 display_name = CASE WHEN display_name = '' THEN $3 ELSE display_name END, \
+                 updated_at = NOW() \
+             WHERE id = $1 \
+             RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified",
+        )
+        .bind(existing.id)
+        .bind(google_sub)
+        .bind(display_name.trim())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(row_to_user(&updated));
+    }
+
+    // 3. Brand-new Google user -> create verified account + apply monthly quota carryover.
+    let id = Uuid::new_v4();
+    let inserted = sqlx::query(
+        "INSERT INTO users \
+         (id, email, canonical_email, password_hash, google_sub, display_name, tier, email_verified, terms_accepted_at) \
+         VALUES ($1, $2, $3, NULL, $4, $5, 'free', TRUE, NOW()) \
+         RETURNING id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(canonical_email)
+    .bind(google_sub)
+    .bind(display_name.trim())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let user = row_to_user(&inserted);
+    apply_quota_carryover_tx(&mut tx, user.id, email_hmac).await?;
+    tx.commit().await?;
+    Ok(user)
+}
+
+async fn apply_quota_carryover_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    email_hmac: &str,
+) -> Result<(), sqlx::Error> {
+    let period = current_period_ym();
+    let row = sqlx::query(
+        "SELECT free_previews_used, ask_messages_used \
+         FROM quota_carryover \
+         WHERE email_hmac = $1 AND period_ym = $2",
+    )
+    .bind(email_hmac)
+    .bind(&period)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if let Some(r) = row {
+        let previews: i32 = r.get("free_previews_used");
+        let asks: i32 = r.get("ask_messages_used");
+        if previews > 0 || asks > 0 {
+            sqlx::query(
+                "INSERT INTO usage_ledger (user_id, period_ym, free_previews_used, ask_messages_used) \
+                 VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (user_id, period_ym) DO UPDATE SET \
+                     free_previews_used = GREATEST(usage_ledger.free_previews_used, EXCLUDED.free_previews_used), \
+                     ask_messages_used = GREATEST(usage_ledger.ask_messages_used, EXCLUDED.ask_messages_used), \
+                     updated_at = NOW()",
+            )
+            .bind(user_id)
+            .bind(&period)
+            .bind(previews)
+            .bind(asks)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Permanently delete a user account while preserving only zero-PII monthly free-quota usage counters.
+pub async fn delete_user(pool: &PgPool, user_id: Uuid, email_hmac: &str) -> Result<(), SaasError> {
+    let period = current_period_ym();
+    let mut tx = pool.begin().await?;
+
+    if let Some(row) = sqlx::query(
+        "SELECT free_previews_used, ask_messages_used \
+         FROM usage_ledger \
+         WHERE user_id = $1 AND period_ym = $2",
+    )
+    .bind(user_id)
+    .bind(&period)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let previews: i32 = row.get("free_previews_used");
+        let asks: i32 = row.get("ask_messages_used");
+        if previews > 0 || asks > 0 {
+            sqlx::query(
+                "INSERT INTO quota_carryover (email_hmac, period_ym, free_previews_used, ask_messages_used) \
+                 VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (email_hmac, period_ym) DO UPDATE SET \
+                     free_previews_used = GREATEST(quota_carryover.free_previews_used, EXCLUDED.free_previews_used), \
+                     ask_messages_used = GREATEST(quota_carryover.ask_messages_used, EXCLUDED.ask_messages_used), \
+                     updated_at = NOW()",
+            )
+            .bind(email_hmac)
+            .bind(&period)
+            .bind(previews)
+            .bind(asks)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+/// Upsert a fresh hashed 6-digit email verification code for `user_id`.
+pub async fn store_verification_code(
+    pool: &PgPool,
+    user_id: Uuid,
+    code_hash: &str,
+    ttl_seconds: i64,
+) -> Result<(), SaasError> {
+    sqlx::query(
+        "INSERT INTO email_verification_codes (user_id, code_hash, attempts, expires_at, last_sent_at) \
+         VALUES ($1, $2, 0, NOW() + make_interval(secs => $3::double precision), NOW()) \
+         ON CONFLICT (user_id) DO UPDATE SET \
+             code_hash = EXCLUDED.code_hash, \
+             attempts = 0, \
+             expires_at = EXCLUDED.expires_at, \
+             last_sent_at = NOW()",
+    )
+    .bind(user_id)
+    .bind(code_hash)
+    .bind(ttl_seconds as f64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Return remaining resend cooldown seconds (`0` if allowed to send now).
+pub async fn verification_resend_cooldown_remaining(
+    pool: &PgPool,
+    user_id: Uuid,
+    cooldown_secs: i64,
+) -> Result<i64, SaasError> {
+    let row = sqlx::query(
+        "SELECT GREATEST(0, CEIL($2::double precision - EXTRACT(EPOCH FROM (NOW() - last_sent_at))))::BIGINT AS remaining \
+         FROM email_verification_codes \
+         WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .bind(cooldown_secs as f64)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map_or(0, |r| r.get::<i64, _>("remaining")))
+}
+
+/// Validate a hashed 6-digit email verification code in constant time and mark the user verified.
+pub async fn verify_user_email_code(
+    pool: &PgPool,
+    user_id: Uuid,
+    code_hash: &str,
+) -> Result<VerifyCodeOutcome, SaasError> {
+    let mut tx = pool.begin().await?;
+    let Some(row) = sqlx::query(
+        "SELECT code_hash, attempts, (expires_at < NOW()) AS expired \
+         FROM email_verification_codes \
+         WHERE user_id = $1 \
+         FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        tx.commit().await?;
+        return Ok(VerifyCodeOutcome::NotFound);
+    };
+
+    let stored_hash: String = row.get("code_hash");
+    let attempts: i32 = row.get("attempts");
+    let expired: bool = row.get("expired");
+
+    if attempts >= VERIFICATION_MAX_ATTEMPTS {
+        tx.commit().await?;
+        return Ok(VerifyCodeOutcome::TooManyAttempts);
+    }
+    if expired {
+        tx.commit().await?;
+        return Ok(VerifyCodeOutcome::Expired);
+    }
+
+    let matches = stored_hash.len() == code_hash.len()
+        && bool::from(stored_hash.as_bytes().ct_eq(code_hash.as_bytes()));
+
+    if matches {
+        sqlx::query("UPDATE users SET email_verified = TRUE, updated_at = NOW() WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM email_verification_codes WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(VerifyCodeOutcome::Verified);
+    }
+
+    let new_attempts = attempts + 1;
+    sqlx::query("UPDATE email_verification_codes SET attempts = $2 WHERE user_id = $1")
+        .bind(user_id)
+        .bind(new_attempts)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    if new_attempts >= VERIFICATION_MAX_ATTEMPTS {
+        Ok(VerifyCodeOutcome::TooManyAttempts)
+    } else {
+        Ok(VerifyCodeOutcome::InvalidCode {
+            attempts_left: VERIFICATION_MAX_ATTEMPTS - new_attempts,
+        })
+    }
 }
 
 /// Look up a user by normalized email.
@@ -216,7 +520,7 @@ pub async fn find_user_by_email(
     email: &str,
 ) -> Result<Option<UserRecord>, SaasError> {
     let row = sqlx::query(
-        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits \
+        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified \
          FROM users WHERE email = $1",
     )
     .bind(email)
@@ -228,7 +532,7 @@ pub async fn find_user_by_email(
 /// Look up a user by UUID.
 pub async fn find_user_by_id(pool: &PgPool, id: Uuid) -> Result<Option<UserRecord>, SaasError> {
     let row = sqlx::query(
-        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits \
+        "SELECT id, email, password_hash, display_name, tier, report_credits, ask_credits, email_verified \
          FROM users WHERE id = $1",
     )
     .bind(id)
@@ -246,6 +550,7 @@ fn row_to_user(row: &sqlx::postgres::PgRow) -> UserRecord {
         tier: row.get("tier"),
         report_credits: row.get("report_credits"),
         ask_credits: row.get("ask_credits"),
+        email_verified: row.get("email_verified"),
     }
 }
 

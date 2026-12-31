@@ -3809,3 +3809,101 @@ button {
   line-height: 1.6;
   color: #cbd5e1;
 }
+
+/* Google OAuth 2.0 & Email Verification OTP */
+.btn-google-oauth {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.65rem 1rem;
+  border-radius: 10px;
+  border: 1px solid #d7dce5;
+  background: #ffffff;
+  color: #1f2937;
+  font-weight: 600;
+  font-size: 0.92rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.btn-google-oauth:hover:not(:disabled) {
+  background: #f3f4f6;
+}
+
+.btn-google-oauth:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-google-caption {
+  margin: -0.25rem 0 0;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+.auth-google-caption a {
+  color: var(--accent-gold, #f5cb5c);
+  text-decoration: underline;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--text-muted, #98abc9);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.verify-email-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 203, 92, 0.45);
+  background: rgba(245, 203, 92, 0.08);
+}
+
+.verify-email-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.verify-email-box p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.verify-email-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.verify-email-row input {
+  width: 7.5rem;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+
+.verify-email-status {
+  font-size: 0.78rem;
+}

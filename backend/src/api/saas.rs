@@ -12,24 +12,33 @@
 use crate::api::{ApiError, AppState, extract_client_ip};
 use crate::interpreter::AiTier;
 use crate::interpreter::prompts::{ReadingStyle, SectionPrompt};
+use crate::saas::alerts::{AlertsConfig, send_verification_code_email};
 use crate::saas::auth::{
-    AuthError, AuthService, extract_token_from_headers, hash_password, normalize_email,
-    validate_password, verify_password,
+    AuthError, AuthService, OAUTH_STATE_COOKIE_NAME, canonicalize_email, extract_cookie_value,
+    extract_token_from_headers, generate_verification_code, hash_password, hash_verification_code,
+    is_disposable_email_domain, normalize_email, validate_password, verify_password,
 };
 use crate::saas::billing::{SubscriptionSummary, get_latest_subscription};
+use crate::saas::oauth::{
+    GoogleOAuthConfig, GoogleOAuthError, build_google_authorize_url,
+    exchange_google_code_for_profile,
+};
 use crate::saas::store::{
     CachedReading, CachedSection, PublicUser, SaasError, SavedChartRecord, TierLimits,
-    UsageSnapshot, UserRecord, authorize_ai_ask, authorize_ai_reading, compute_reading_cache_key,
+    UsageSnapshot, UserRecord, VERIFICATION_CODE_TTL_SECONDS, VERIFICATION_RESEND_COOLDOWN_SECONDS,
+    VerifyCodeOutcome, authorize_ai_ask, authorize_ai_reading, compute_reading_cache_key,
     create_saved_chart, create_user, current_period_ym, delete_saved_chart, delete_user,
     find_user_by_email, find_user_by_id, get_cached_reading, get_or_create_usage,
     list_saved_charts, record_ask_usage, record_reading_usage, save_cached_reading,
+    store_verification_code, upsert_google_user, verification_resend_cooldown_remaining,
+    verify_user_email_code,
 };
 use crate::saas::turnstile::{TurnstileConfig, TurnstileError, verify_turnstile_token};
 use axum::Json;
-use axum::extract::{ConnectInfo, Extension, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::convert::Infallible;
@@ -46,6 +55,9 @@ pub struct AuthRuntime {
     pub auth_required: bool,
     pub auth: AuthService,
     pub turnstile: TurnstileConfig,
+    pub google_oauth: GoogleOAuthConfig,
+    pub email_verification_required: bool,
+    pub alerts: AlertsConfig,
     pub trust_proxy_headers: bool,
     pub http: reqwest::Client,
 }
@@ -54,6 +66,23 @@ pub struct AuthRuntime {
 pub struct AuthConfigResponse {
     pub turnstile_enabled: bool,
     pub turnstile_site_key: Option<String>,
+    pub google_oauth_enabled: bool,
+    pub email_verification_required: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyEmailRequest {
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GoogleCallbackQuery {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,6 +172,8 @@ pub async fn auth_config_handler(
     Json(AuthConfigResponse {
         turnstile_enabled: auth_rt.turnstile.is_enabled(),
         turnstile_site_key: auth_rt.turnstile.public_site_key(),
+        google_oauth_enabled: auth_rt.google_oauth.is_enabled(),
+        email_verification_required: auth_rt.email_verification_required,
     })
 }
 
@@ -175,10 +206,55 @@ pub async fn register_handler(
         ));
     }
 
+    if is_disposable_email_domain(&email) {
+        return Err(ApiError::unprocessable(
+            "disposable_email_not_allowed",
+            "Disposable or temporary email addresses are not allowed. Please use a permanent email or Continue with Google.",
+            None,
+        ));
+    }
+
+    let canonical = canonicalize_email(&email);
+    let email_hmac = auth_rt.auth.hmac_canonical_email(&canonical);
+    let email_verified = !auth_rt.email_verification_required;
+
     let password_hash = hash_password(&payload.password).map_err(map_auth_error)?;
-    let user = create_user(&state.pool, &email, &password_hash, &payload.display_name)
+    let user = create_user(
+        &state.pool,
+        &email,
+        &canonical,
+        &password_hash,
+        &payload.display_name,
+        email_verified,
+        &email_hmac,
+    )
+    .await
+    .map_err(map_saas_error)?;
+
+    if !user.email_verified {
+        let code = generate_verification_code();
+        let code_hash = hash_verification_code(user.id, &code);
+        if let Err(err) = store_verification_code(
+            &state.pool,
+            user.id,
+            &code_hash,
+            VERIFICATION_CODE_TTL_SECONDS,
+        )
         .await
-        .map_err(map_saas_error)?;
+        {
+            warn!("failed to store email verification code: {err}");
+        } else if let Err(err) = send_verification_code_email(
+            &auth_rt.http,
+            &auth_rt.alerts,
+            &user.email,
+            &user.display_name,
+            &code,
+        )
+        .await
+        {
+            warn!("failed to deliver email verification code: {err}");
+        }
+    }
 
     let token = auth_rt
         .auth
@@ -278,7 +354,9 @@ pub async fn delete_account_handler(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
-    delete_user(&state.pool, user.id)
+    let canonical = canonicalize_email(&user.email);
+    let email_hmac = auth_rt.auth.hmac_canonical_email(&canonical);
+    delete_user(&state.pool, user.id, &email_hmac)
         .await
         .map_err(map_saas_error)?;
 
@@ -291,6 +369,242 @@ pub async fn delete_account_handler(
         resp.headers_mut().append(header::SET_COOKIE, cookie);
     }
     Ok(resp)
+}
+
+pub async fn verify_email_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+    Json(payload): Json<VerifyEmailRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    if user.email_verified {
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "email_verified": true,
+        })));
+    }
+
+    let code = payload.code.trim();
+    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        return Err(ApiError::unprocessable(
+            "invalid_verification_code",
+            "Enter the 6-digit verification code from your email.",
+            None,
+        ));
+    }
+
+    let code_hash = hash_verification_code(user.id, code);
+    match verify_user_email_code(&state.pool, user.id, &code_hash)
+        .await
+        .map_err(map_saas_error)?
+    {
+        VerifyCodeOutcome::Verified => Ok(Json(serde_json::json!({
+            "ok": true,
+            "email_verified": true,
+        }))),
+        VerifyCodeOutcome::InvalidCode { attempts_left } => Err(ApiError::unprocessable(
+            "invalid_verification_code",
+            format!("Incorrect verification code. {attempts_left} attempt(s) remaining."),
+            Some(serde_json::json!({ "attempts_left": attempts_left })),
+        )),
+        VerifyCodeOutcome::Expired | VerifyCodeOutcome::NotFound => Err(ApiError::unprocessable(
+            "verification_code_expired",
+            "Your verification code has expired. Click Resend Code to get a new one.",
+            None,
+        )),
+        VerifyCodeOutcome::TooManyAttempts => Err(ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            body: crate::api::ApiErrorBody {
+                code: "verification_too_many_attempts".to_string(),
+                message: "Too many incorrect attempts. Click Resend Code for a fresh code."
+                    .to_string(),
+                details: None,
+            },
+        }),
+    }
+}
+
+pub async fn resend_verification_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let user = require_user(&state, &auth_rt, &headers).await?;
+    if user.email_verified {
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "already_verified": true,
+            "sent": false,
+        })));
+    }
+
+    let remaining = verification_resend_cooldown_remaining(
+        &state.pool,
+        user.id,
+        VERIFICATION_RESEND_COOLDOWN_SECONDS,
+    )
+    .await
+    .map_err(map_saas_error)?;
+    if remaining > 0 {
+        return Err(ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            body: crate::api::ApiErrorBody {
+                code: "resend_cooldown".to_string(),
+                message: format!("Please wait {remaining}s before requesting another code."),
+                details: Some(serde_json::json!({ "retry_after": remaining })),
+            },
+        });
+    }
+
+    let code = generate_verification_code();
+    let code_hash = hash_verification_code(user.id, &code);
+    store_verification_code(
+        &state.pool,
+        user.id,
+        &code_hash,
+        VERIFICATION_CODE_TTL_SECONDS,
+    )
+    .await
+    .map_err(map_saas_error)?;
+
+    let sent = send_verification_code_email(
+        &auth_rt.http,
+        &auth_rt.alerts,
+        &user.email,
+        &user.display_name,
+        &code,
+    )
+    .await
+    .map_err(|e| {
+        warn!("failed to resend verification code: {e}");
+        ApiError::internal(
+            "email_delivery_failed",
+            "Unable to send verification email right now. Please try again shortly.",
+        )
+    })?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "sent": sent,
+    })))
+}
+
+pub async fn google_oauth_start_handler(
+    Extension(auth_rt): Extension<AuthRuntime>,
+) -> Result<Response, ApiError> {
+    if !auth_rt.google_oauth.is_enabled() {
+        return Err(ApiError::service_unavailable(
+            "google_oauth_not_configured",
+            "Google Sign-In is not configured on this server.",
+            None,
+        ));
+    }
+
+    let state = auth_rt.auth.issue_oauth_state().map_err(map_auth_error)?;
+    let url = build_google_authorize_url(&auth_rt.google_oauth, &state).map_err(|e| match e {
+        GoogleOAuthError::NotConfigured => ApiError::service_unavailable(
+            "google_oauth_not_configured",
+            "Google Sign-In is not configured on this server.",
+            None,
+        ),
+        other => ApiError::bad_gateway("google_oauth_error", other.to_string()),
+    })?;
+
+    let mut resp = Redirect::temporary(&url).into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&auth_rt.auth.build_oauth_state_cookie(&state)) {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
+}
+
+pub async fn google_oauth_callback_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    headers: HeaderMap,
+    Query(query): Query<GoogleCallbackQuery>,
+) -> Response {
+    let clear_state = auth_rt.auth.build_clear_oauth_state_cookie();
+    let redirect_with_clear = |target: &str| {
+        let mut resp = Redirect::temporary(target).into_response();
+        if let Ok(cookie) = HeaderValue::from_str(&clear_state) {
+            resp.headers_mut().append(header::SET_COOKIE, cookie);
+        }
+        resp
+    };
+
+    if query.error.is_some() {
+        return redirect_with_clear("/?auth_error=google_auth_cancelled");
+    }
+
+    let Some(code) = query
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return redirect_with_clear("/?auth_error=google_auth_cancelled");
+    };
+    let Some(callback_state) = query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return redirect_with_clear("/?auth_error=google_state_invalid");
+    };
+    let Some(cookie_state) = extract_cookie_value(&headers, OAUTH_STATE_COOKIE_NAME) else {
+        return redirect_with_clear("/?auth_error=google_state_invalid");
+    };
+    if cookie_state != callback_state || auth_rt.auth.verify_oauth_state(callback_state).is_err() {
+        return redirect_with_clear("/?auth_error=google_state_invalid");
+    }
+
+    let profile =
+        match exchange_google_code_for_profile(&auth_rt.http, &auth_rt.google_oauth, code).await {
+            Ok(p) => p,
+            Err(err) => {
+                warn!(error = %err, "Google OAuth code exchange failed");
+                return redirect_with_clear("/?auth_error=google_oauth_failed");
+            }
+        };
+
+    let Ok(email) = normalize_email(&profile.email) else {
+        return redirect_with_clear("/?auth_error=google_oauth_failed");
+    };
+    if is_disposable_email_domain(&email) {
+        return redirect_with_clear("/?auth_error=disposable_email_not_allowed");
+    }
+
+    let canonical = canonicalize_email(&email);
+    let email_hmac = auth_rt.auth.hmac_canonical_email(&canonical);
+    let user = match upsert_google_user(
+        &state.pool,
+        &profile.sub,
+        &email,
+        &canonical,
+        &profile.name,
+        &email_hmac,
+    )
+    .await
+    {
+        Ok(u) => u,
+        Err(err) => {
+            warn!(error = %err, "failed to upsert Google OAuth user");
+            return redirect_with_clear("/?auth_error=google_oauth_failed");
+        }
+    };
+
+    let Ok(token) = auth_rt.auth.issue_token(user.id, &user.email) else {
+        return redirect_with_clear("/?auth_error=google_oauth_failed");
+    };
+
+    let mut resp = redirect_with_clear("/?auth=google_ok");
+    if let Ok(session_cookie) = HeaderValue::from_str(&auth_rt.auth.build_session_cookie(&token)) {
+        resp.headers_mut()
+            .append(header::SET_COOKIE, session_cookie);
+    }
+    resp
 }
 
 pub async fn me_handler(
@@ -409,6 +723,13 @@ pub async fn serve_reading_with_saas(
         return Ok(sse_response(stream));
     };
 
+    if auth_rt.email_verification_required && !user.email_verified {
+        return Err(ApiError::forbidden(
+            "email_not_verified",
+            "Please verify your email with the 6-digit code we sent you to unlock AI readings and Q&A.",
+        ));
+    }
+
     let period = current_period_ym();
     let is_free_digest_preview =
         engine == "natal" && style == ReadingStyle::Digest && section_index == Some(1);
@@ -513,6 +834,13 @@ pub async fn authorize_and_route_ask(
     let Some(user) = maybe_user else {
         return Ok((AiTier::Pro, None));
     };
+
+    if auth_rt.email_verification_required && !user.email_verified {
+        return Err(ApiError::forbidden(
+            "email_not_verified",
+            "Please verify your email with the 6-digit code we sent you to unlock AI readings and Q&A.",
+        ));
+    }
 
     let period = current_period_ym();
     let decision = authorize_ai_ask(&state.pool, &user, &period)

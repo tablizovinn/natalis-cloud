@@ -215,6 +215,36 @@ export async function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfigR
   return (await resp.json()) as AuthConfigResponse;
 }
 
+export async function verifyEmailCode(
+  code: string,
+): Promise<{ ok: boolean; email_verified: boolean }> {
+  const resp = await fetch(`${API_BASE}/api/v1/auth/verify-email`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as { ok: boolean; email_verified: boolean };
+}
+
+export async function resendVerificationCode(): Promise<{
+  ok: boolean;
+  sent: boolean;
+  already_verified?: boolean;
+}> {
+  const resp = await fetch(`${API_BASE}/api/v1/auth/resend-verification`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as { ok: boolean; sent: boolean; already_verified?: boolean };
+}
+
 export async function registerAccount(payload: {
   email: string;
   password: string;

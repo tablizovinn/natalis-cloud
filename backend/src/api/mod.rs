@@ -29,8 +29,9 @@ use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
     AuthRuntime, auth_config_handler, authorize_and_route_ask, commit_ask_usage,
     create_vault_chart_handler, delete_account_handler, delete_vault_chart_handler,
-    list_vault_charts_handler, login_handler, logout_handler, me_handler, register_handler,
-    serve_reading_with_saas,
+    google_oauth_callback_handler, google_oauth_start_handler, list_vault_charts_handler,
+    login_handler, logout_handler, me_handler, register_handler, resend_verification_handler,
+    serve_reading_with_saas, verify_email_handler,
 };
 use crate::astrology::composite::{CompositeChart, CompositeRequest, compute_composite_chart};
 use crate::astrology::config::{NodeMode, OrbTable};
@@ -63,7 +64,7 @@ use crate::interpreter::prompts::{
     build_transit_section_prompts,
 };
 use crate::interpreter::{InterpreterError, LlmInterpreter, QueueSnapshot};
-use crate::saas::{AlertsConfig, AuthService, BillingConfig, TurnstileConfig};
+use crate::saas::{AlertsConfig, AuthService, BillingConfig, GoogleOAuthConfig, TurnstileConfig};
 use crate::time::{DstDisambiguation, LocalBirthInput, TimeError};
 use axum::extract::{ConnectInfo, Extension, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -120,6 +121,10 @@ pub struct ApiConfig {
     pub trust_proxy_headers: bool,
     /// Optional Cloudflare Turnstile bot protection config for free account signups.
     pub turnstile: TurnstileConfig,
+    /// Optional Google OAuth 2.0 ("Continue with Google") config.
+    pub google_oauth: GoogleOAuthConfig,
+    /// Require verified email before unlocking AI readings and Q&A.
+    pub email_verification_required: bool,
 }
 
 impl Default for ApiConfig {
@@ -137,6 +142,8 @@ impl Default for ApiConfig {
             alerts: AlertsConfig::default(),
             trust_proxy_headers: false,
             turnstile: TurnstileConfig::default(),
+            google_oauth: GoogleOAuthConfig::default(),
+            email_verification_required: false,
         }
     }
 }
@@ -255,6 +262,16 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         .route("/api/v1/auth/register", post(register_handler))
         .route("/api/v1/auth/login", post(login_handler))
         .route("/api/v1/auth/logout", post(logout_handler))
+        .route("/api/v1/auth/verify-email", post(verify_email_handler))
+        .route(
+            "/api/v1/auth/resend-verification",
+            post(resend_verification_handler),
+        )
+        .route("/api/v1/auth/google/start", get(google_oauth_start_handler))
+        .route(
+            "/api/v1/auth/google/callback",
+            get(google_oauth_callback_handler),
+        )
         .route(
             "/api/v1/auth/me",
             get(me_handler).delete(delete_account_handler),
@@ -291,6 +308,9 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         auth_required: config.auth_required,
         auth: config.auth.clone(),
         turnstile: config.turnstile.clone(),
+        google_oauth: config.google_oauth.clone(),
+        email_verification_required: config.email_verification_required,
+        alerts: config.alerts.clone(),
         trust_proxy_headers: config.trust_proxy_headers,
         http: shared_http.clone(),
     };

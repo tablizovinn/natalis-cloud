@@ -13,8 +13,10 @@ import {
   loginAccount,
   logoutAccount,
   registerAccount,
+  resendVerificationCode,
   sendTestTransitDigest,
   updateTransitAlerts,
+  verifyEmailCode,
 } from '../api/client';
 import type {
   AuthConfigResponse,
@@ -28,6 +30,7 @@ import { TurnstileWidget } from './TurnstileWidget';
 interface AuthModalProps {
   open: boolean;
   initialTab: 'login' | 'register';
+  initialError?: string | null;
   account: MeResponse | null;
   onClose: () => void;
   onAuthSuccess: () => Promise<void> | void;
@@ -76,6 +79,7 @@ function formatDateOnly(iso: string | null | undefined): string | null {
 export function AuthModal({
   open,
   initialTab,
+  initialError = null,
   account,
   onClose,
   onAuthSuccess,
@@ -93,6 +97,9 @@ export function AuthModal({
   const [refreshing, setRefreshing] = useState(false);
   const [checkoutBusyPlan, setCheckoutBusyPlan] = useState<string | null>(null);
   const [portalBusy, setPortalBusy] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyStatusMsg, setVerifyStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -108,11 +115,13 @@ export function AuthModal({
 
   useEffect(() => {
     setTab(initialTab);
-    setErrorMsg(null);
+    setErrorMsg(initialError);
     setAlertStatusMsg(null);
+    setVerifyStatusMsg(null);
+    setVerifyCode('');
     setAcceptTerms(false);
     setConfirmDeleteOpen(false);
-  }, [initialTab, open]);
+  }, [initialTab, initialError, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -187,16 +196,26 @@ export function AuthModal({
     setSubmitting(true);
     try {
       if (tab === 'register') {
-        await registerAccount({
+        const res = await registerAccount({
           email: cleanEmail,
           password,
           display_name: displayName.trim() || undefined,
           turnstile_token: turnstileToken ?? undefined,
           accept_terms: true,
         });
-      } else {
-        await loginAccount({ email: cleanEmail, password });
+        setPassword('');
+        setTurnstileToken(null);
+        await onAuthSuccess();
+        if (res.user.email_verified === false) {
+          setVerifyStatusMsg(
+            `We sent a 6-digit verification code to ${res.user.email}. Enter it below to unlock AI readings.`,
+          );
+          return;
+        }
+        onClose();
+        return;
       }
+      await loginAccount({ email: cleanEmail, password });
       setPassword('');
       setTurnstileToken(null);
       await onAuthSuccess();
@@ -303,6 +322,72 @@ export function AuthModal({
     }
   };
 
+  const handleGoogleSignIn = () => {
+    if (tab === 'register' && !acceptTerms) {
+      setErrorMsg('Please accept the Terms of Service, Privacy Policy, and Disclaimer to continue.');
+      return;
+    }
+    setErrorMsg(null);
+    redirectTo('/api/v1/auth/google/start');
+  };
+
+  const handleVerifyEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = verifyCode.trim();
+    if (!/^\d{6}$/.test(cleaned)) {
+      setErrorMsg('Enter the 6-digit numeric code from your email.');
+      return;
+    }
+    setVerifyBusy(true);
+    setErrorMsg(null);
+    setVerifyStatusMsg(null);
+    try {
+      await verifyEmailCode(cleaned);
+      setVerifyCode('');
+      setVerifyStatusMsg('Email verified! Your free account is now unlocked.');
+      await onRefreshAccount?.();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof NatalisApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to verify code.',
+      );
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setVerifyBusy(true);
+    setErrorMsg(null);
+    setVerifyStatusMsg(null);
+    try {
+      const res = await resendVerificationCode();
+      if (res.already_verified) {
+        setVerifyStatusMsg('Your email is already verified.');
+        await onRefreshAccount?.();
+      } else if (res.sent) {
+        setVerifyStatusMsg('A fresh 6-digit code has been sent to your email.');
+      } else {
+        setVerifyStatusMsg(
+          'Email sender is not configured on this server (set RESEND_API_KEY).',
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof NatalisApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to resend code right now.',
+      );
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
   const handleStartCheckout = async (planId: string) => {
     if (planId !== 'pro_monthly' && planId !== 'pro_yearly' && planId !== 'chart_pass') {
       return;
@@ -384,6 +469,57 @@ export function AuthModal({
                 {isPro ? 'PRO' : 'FREE'}
               </span>
             </div>
+
+            {account.user.email_verified === false && (
+              <form
+                className="verify-email-box"
+                onSubmit={(e) => void handleVerifyEmail(e)}
+                noValidate
+              >
+                <div className="verify-email-head">
+                  <strong>Verify Your Email</strong>
+                  <span className="tier-badge tier-badge-free">ACTION REQUIRED</span>
+                </div>
+                <p className="muted">
+                  Enter the 6-digit code sent to <strong>{account.user.email}</strong> to unlock AI
+                  readings and Q&amp;A.
+                </p>
+                <div className="verify-email-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    aria-label="Verification code"
+                    placeholder="123456"
+                    value={verifyCode}
+                    onChange={(e) =>
+                      setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                    }
+                  />
+                  <button
+                    type="submit"
+                    className="btn-gold-solid"
+                    disabled={verifyBusy || verifyCode.length !== 6}
+                  >
+                    {verifyBusy ? 'Checking…' : 'Verify Code'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={verifyBusy}
+                    onClick={() => void handleResendCode()}
+                  >
+                    Resend Code
+                  </button>
+                </div>
+                {verifyStatusMsg && (
+                  <p className="muted verify-email-status" role="status">
+                    {verifyStatusMsg}
+                  </p>
+                )}
+              </form>
+            )}
 
             <div className="auth-usage-section">
               <div className="auth-section-label">
@@ -725,6 +861,59 @@ export function AuthModal({
             </div>
 
             <form className="auth-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+              {authConfig?.google_oauth_enabled && (
+                <>
+                  <button
+                    type="button"
+                    className="btn-google-oauth"
+                    disabled={submitting}
+                    onClick={handleGoogleSignIn}
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        fill="#4285F4"
+                        d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.58-5.15 3.58-8.83z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.96-1.07 7.95-2.9l-3.87-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.25 14.28a7.2 7.2 0 0 1 0-4.56v-3.1H1.25a12 12 0 0 0 0 10.76l4-3.1z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.25 6.62l4 3.1C6.2 6.87 8.86 4.75 12 4.75z"
+                      />
+                    </svg>
+                    <span>Continue with Google</span>
+                  </button>
+                  {tab === 'login' && (
+                    <p className="auth-google-caption muted">
+                      New Google sign-ins confirm you are 18+ and accept our{' '}
+                      <a href="/legal/terms" target="_blank" rel="noreferrer">
+                        Terms
+                      </a>{' '}
+                      &amp;{' '}
+                      <a href="/legal/privacy" target="_blank" rel="noreferrer">
+                        Privacy Policy
+                      </a>
+                      .
+                    </p>
+                  )}
+                  <div className="auth-divider" aria-hidden="true">
+                    <span>or continue with email</span>
+                  </div>
+                </>
+              )}
+
               {tab === 'register' && (
                 <div className="field">
                   <label htmlFor="auth-display-name">Display Name (Optional)</label>

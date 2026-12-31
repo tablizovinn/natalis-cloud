@@ -680,6 +680,7 @@ export interface PublicUser {
   tier: string;
   report_credits: number;
   ask_credits: number;
+  email_verified: boolean;
 }
 
 export interface UsageSnapshot {
@@ -791,4 +792,6 @@ export interface SaasErrorBanner {
 export interface AuthConfigResponse {
   turnstile_enabled: boolean;
   turnstile_site_key: string | null;
+  google_oauth_enabled: boolean;
+  email_verification_required: boolean;
 }

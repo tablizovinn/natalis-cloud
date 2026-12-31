@@ -14,6 +14,7 @@ const FREE_ACCOUNT: MeResponse = {
     tier: 'free',
     report_credits: 0,
     ask_credits: 0,
+    email_verified: true,
   },
   usage: {
     period_ym: '2026-12',
@@ -65,18 +66,32 @@ const SAMPLE_PLANS: BillingPlansResponse = {
 
 function mockPlansFetch(
   plans: BillingPlansResponse = SAMPLE_PLANS,
-  authConfig: { turnstile_enabled: boolean; turnstile_site_key: string | null } = {
+  authConfig: {
+    turnstile_enabled: boolean;
+    turnstile_site_key: string | null;
+    google_oauth_enabled?: boolean;
+    email_verification_required?: boolean;
+  } = {
     turnstile_enabled: false,
     turnstile_site_key: null,
+    google_oauth_enabled: false,
+    email_verification_required: false,
   },
 ) {
   return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (url.includes('/api/v1/auth/config')) {
       return Promise.resolve(
-        new Response(JSON.stringify(authConfig), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({
+            google_oauth_enabled: false,
+            email_verification_required: false,
+            ...authConfig,
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
       );
     }
     if (url.includes('/api/v1/billing/plans')) {
@@ -101,6 +116,22 @@ function mockPlansFetch(
           JSON.stringify({ customer_portal_url: 'https://creem.io/portal/tok-xyz' }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
+      );
+    }
+    if (url.includes('/api/v1/auth/verify-email') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, email_verified: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    if (url.includes('/api/v1/auth/resend-verification') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, sent: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       );
     }
     if (url.includes('/api/v1/auth/register') && init?.method === 'POST') {
@@ -384,6 +415,74 @@ describe('AuthModal', () => {
       expect.objectContaining({
         method: 'DELETE',
         credentials: 'include',
+      }),
+    );
+  });
+
+  it('shows Continue with Google button when Google OAuth is enabled', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      mockPlansFetch(SAMPLE_PLANS, {
+        turnstile_enabled: false,
+        turnstile_site_key: null,
+        google_oauth_enabled: true,
+        email_verification_required: true,
+      }),
+    );
+    const onExternalRedirect = vi.fn();
+
+    render(
+      <AuthModal
+        open
+        initialTab="login"
+        account={null}
+        onClose={vi.fn()}
+        onAuthSuccess={vi.fn()}
+        onSignedOut={vi.fn()}
+        onExternalRedirect={onExternalRedirect}
+      />,
+    );
+
+    const googleBtn = await screen.findByRole('button', { name: /Continue with Google/i });
+    await user.click(googleBtn);
+    expect(onExternalRedirect).toHaveBeenCalledWith('/api/v1/auth/google/start');
+  });
+
+  it('renders 6-digit email verification code form for unverified accounts', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockPlansFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const onRefreshAccount = vi.fn();
+
+    render(
+      <AuthModal
+        open
+        initialTab="login"
+        account={{
+          ...FREE_ACCOUNT,
+          user: { ...FREE_ACCOUNT.user, email_verified: false },
+        }}
+        onClose={vi.fn()}
+        onAuthSuccess={vi.fn()}
+        onSignedOut={vi.fn()}
+        onRefreshAccount={onRefreshAccount}
+      />,
+    );
+
+    expect(screen.getByText('Verify Your Email')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Verification code'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Verify Code' }));
+
+    await waitFor(() => {
+      expect(onRefreshAccount).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/auth/verify-email',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ code: '123456' }),
       }),
     );
   });

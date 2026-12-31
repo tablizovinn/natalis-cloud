@@ -15,7 +15,8 @@ use natalis::interpreter::{
     LlmProviderMode,
 };
 use natalis::saas::{
-    AlertsConfig, AuthService, BillingConfig, TurnstileConfig, run_due_weekly_digest_batch,
+    AlertsConfig, AuthService, BillingConfig, GoogleOAuthConfig, TurnstileConfig,
+    run_due_weekly_digest_batch,
 };
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -179,10 +180,15 @@ async fn run() -> Result<(), String> {
 
     let trust_proxy_headers = parse_optional_bool_env("TRUST_PROXY_HEADERS", false)?;
     let turnstile = load_turnstile_config_from_env();
+    let google_oauth = load_google_oauth_config_from_env(&cors_allowed_origin);
+    let email_verification_required =
+        parse_optional_bool_env("EMAIL_VERIFICATION_REQUIRED", alerts.is_email_configured())?;
     info!(
         trust_proxy_headers,
         turnstile_enabled = turnstile.is_enabled(),
-        "initialized edge hardening config"
+        google_oauth_enabled = google_oauth.is_enabled(),
+        email_verification_required,
+        "initialized edge hardening & anti-abuse config"
     );
 
     let router = build_router(
@@ -196,6 +202,8 @@ async fn run() -> Result<(), String> {
             alerts,
             trust_proxy_headers,
             turnstile,
+            google_oauth,
+            email_verification_required,
             ..Default::default()
         },
     );
@@ -344,6 +352,26 @@ fn load_turnstile_config_from_env() -> TurnstileConfig {
         site_key: non_empty_env("TURNSTILE_SITE_KEY"),
         secret_key: non_empty_env("TURNSTILE_SECRET_KEY"),
         verify_url: non_empty_env("TURNSTILE_VERIFY_URL").unwrap_or(default_cfg.verify_url),
+    }
+}
+
+fn load_google_oauth_config_from_env(cors_allowed_origin: &str) -> GoogleOAuthConfig {
+    let default_cfg = GoogleOAuthConfig::default();
+    let default_redirect = non_empty_env("LLM_SITE_URL")
+        .unwrap_or_else(|| cors_allowed_origin.to_string())
+        .trim_end_matches('/')
+        .to_string();
+    let redirect_uri = non_empty_env("GOOGLE_OAUTH_REDIRECT_URI")
+        .or_else(|| Some(format!("{default_redirect}/api/v1/auth/google/callback")));
+
+    GoogleOAuthConfig {
+        client_id: non_empty_env("GOOGLE_OAUTH_CLIENT_ID"),
+        client_secret: non_empty_env("GOOGLE_OAUTH_CLIENT_SECRET"),
+        redirect_uri,
+        auth_url: non_empty_env("GOOGLE_OAUTH_AUTH_URL").unwrap_or(default_cfg.auth_url),
+        token_url: non_empty_env("GOOGLE_OAUTH_TOKEN_URL").unwrap_or(default_cfg.token_url),
+        userinfo_url: non_empty_env("GOOGLE_OAUTH_USERINFO_URL")
+            .unwrap_or(default_cfg.userinfo_url),
     }
 }
 
