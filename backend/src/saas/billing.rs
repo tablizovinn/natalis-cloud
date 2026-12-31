@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use std::collections::BTreeMap;
 use std::fmt;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
@@ -36,9 +37,15 @@ pub const CHART_PASS_REPORT_CREDITS: i32 = 3;
 /// Ask-Chart Q&A credits granted by one `$4.99` Chart Pass purchase.
 pub const CHART_PASS_ASK_CREDITS: i32 = 25;
 
-/// Runtime configuration for Dodo Payments checkout sessions, portal links, and webhook verification.
+/// Default Gumroad customer library/subscription management URL.
+pub const DEFAULT_GUMROAD_PORTAL_URL: &str = "https://app.gumroad.com/library";
+
+/// Runtime configuration for dual-provider billing (`BILLING_PROVIDER=dodo|gumroad`).
+/// Both webhooks stay mounted simultaneously so switching back from Gumroad to Dodo Payments
+/// requires only changing `BILLING_PROVIDER=dodo` with zero disruption to existing subscribers.
 #[derive(Clone, Default)]
 pub struct BillingConfig {
+    pub active_provider: Option<String>,
     pub api_key: Option<String>,
     pub webhook_secret: Option<String>,
     pub environment: Option<String>,
@@ -47,12 +54,42 @@ pub struct BillingConfig {
     pub pro_monthly_product_id: Option<String>,
     pub pro_yearly_product_id: Option<String>,
     pub chart_pass_product_id: Option<String>,
+    // Optional Gumroad Merchant of Record settings (temporary/parallel provider).
+    pub gumroad_seller_id: Option<String>,
+    pub gumroad_webhook_token: Option<String>,
+    pub gumroad_pro_monthly_url: Option<String>,
+    pub gumroad_pro_yearly_url: Option<String>,
+    pub gumroad_chart_pass_url: Option<String>,
+    pub gumroad_pro_monthly_id: Option<String>,
+    pub gumroad_pro_yearly_id: Option<String>,
+    pub gumroad_chart_pass_id: Option<String>,
 }
 
 impl BillingConfig {
     #[must_use]
+    pub fn effective_provider(&self) -> &'static str {
+        if self
+            .active_provider
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|p| p.eq_ignore_ascii_case("gumroad"))
+        {
+            "gumroad"
+        } else {
+            "dodo"
+        }
+    }
+
+    #[must_use]
     pub fn is_webhook_configured(&self) -> bool {
         self.webhook_secret
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    #[must_use]
+    pub fn is_gumroad_webhook_configured(&self) -> bool {
+        self.gumroad_webhook_token
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty())
     }
@@ -66,10 +103,38 @@ impl BillingConfig {
 
     #[must_use]
     pub fn is_checkout_configured(&self) -> bool {
-        self.is_api_configured()
-            && (self.product_id_for_plan("pro_monthly").is_some()
-                || self.product_id_for_plan("pro_yearly").is_some()
-                || self.product_id_for_plan("chart_pass").is_some())
+        if self.effective_provider() == "gumroad" {
+            self.gumroad_url_for_plan("pro_monthly").is_some()
+                || self.gumroad_url_for_plan("pro_yearly").is_some()
+                || self.gumroad_url_for_plan("chart_pass").is_some()
+        } else {
+            self.is_api_configured()
+                && (self.product_id_for_plan("pro_monthly").is_some()
+                    || self.product_id_for_plan("pro_yearly").is_some()
+                    || self.product_id_for_plan("chart_pass").is_some())
+        }
+    }
+
+    #[must_use]
+    pub fn gumroad_url_for_plan(&self, plan_id: &str) -> Option<&str> {
+        let raw = match plan_id {
+            "pro_monthly" => self.gumroad_pro_monthly_url.as_deref(),
+            "pro_yearly" => self.gumroad_pro_yearly_url.as_deref(),
+            "chart_pass" => self.gumroad_chart_pass_url.as_deref(),
+            _ => None,
+        };
+        raw.map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    #[must_use]
+    pub fn gumroad_product_id_for_plan(&self, plan_id: &str) -> Option<&str> {
+        let raw = match plan_id {
+            "pro_monthly" => self.gumroad_pro_monthly_id.as_deref(),
+            "pro_yearly" => self.gumroad_pro_yearly_id.as_deref(),
+            "chart_pass" => self.gumroad_chart_pass_id.as_deref(),
+            _ => None,
+        };
+        raw.map(str::trim).filter(|s| !s.is_empty())
     }
 
     #[must_use]
@@ -122,6 +187,7 @@ impl BillingConfig {
 impl fmt::Debug for BillingConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BillingConfig")
+            .field("active_provider", &self.effective_provider())
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
             .field(
                 "webhook_secret",
@@ -133,6 +199,14 @@ impl fmt::Debug for BillingConfig {
             .field("pro_monthly_product_id", &self.pro_monthly_product_id)
             .field("pro_yearly_product_id", &self.pro_yearly_product_id)
             .field("chart_pass_product_id", &self.chart_pass_product_id)
+            .field("gumroad_seller_id", &self.gumroad_seller_id)
+            .field(
+                "gumroad_webhook_token",
+                &self.gumroad_webhook_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("gumroad_pro_monthly_url", &self.gumroad_pro_monthly_url)
+            .field("gumroad_pro_yearly_url", &self.gumroad_pro_yearly_url)
+            .field("gumroad_chart_pass_url", &self.gumroad_chart_pass_url)
             .finish()
     }
 }
@@ -178,6 +252,9 @@ pub enum BillingError {
     #[error("Dodo Payments API error: {0}")]
     Upstream(String),
 
+    #[error("Unauthorized webhook request: {0}")]
+    Unauthorized(String),
+
     #[error("Invalid webhook JSON payload: {0}")]
     InvalidPayload(String),
 
@@ -188,10 +265,16 @@ pub enum BillingError {
     Store(#[from] SaasError),
 }
 
-/// Build the public plan catalog indicating whether Dodo Payments checkout is configured per plan.
+/// Build the public plan catalog indicating whether the active billing provider is configured per plan.
 #[must_use]
 pub fn build_plans_catalog(config: &BillingConfig) -> Vec<BillingPlanInfo> {
-    let api_ready = config.is_api_configured();
+    let plan_available = |plan_id: &str| {
+        if config.effective_provider() == "gumroad" {
+            config.gumroad_url_for_plan(plan_id).is_some()
+        } else {
+            config.is_api_configured() && config.product_id_for_plan(plan_id).is_some()
+        }
+    };
     vec![
         BillingPlanInfo {
             id: "pro_monthly",
@@ -199,7 +282,7 @@ pub fn build_plans_catalog(config: &BillingConfig) -> Vec<BillingPlanInfo> {
             price_label: "$9.99 / mo",
             badge: "Most Popular",
             description: "60 full AI readings/mo, 200 chart Q&As/mo, all 6 engines, unlimited Cloud Vault.",
-            available: api_ready && config.product_id_for_plan("pro_monthly").is_some(),
+            available: plan_available("pro_monthly"),
         },
         BillingPlanInfo {
             id: "pro_yearly",
@@ -207,7 +290,7 @@ pub fn build_plans_catalog(config: &BillingConfig) -> Vec<BillingPlanInfo> {
             price_label: "$79 / yr",
             badge: "Save 34%",
             description: "Everything in Pro Monthly billed annually ($6.58/mo effective).",
-            available: api_ready && config.product_id_for_plan("pro_yearly").is_some(),
+            available: plan_available("pro_yearly"),
         },
         BillingPlanInfo {
             id: "chart_pass",
@@ -215,9 +298,440 @@ pub fn build_plans_catalog(config: &BillingConfig) -> Vec<BillingPlanInfo> {
             price_label: "$4.99 once",
             badge: "No Subscription",
             description: "3 full Deep Dive reports + 25 grounded Q&A credits that never expire.",
-            available: api_ready && config.product_id_for_plan("chart_pass").is_some(),
+            available: plan_available("chart_pass"),
         },
     ]
+}
+
+fn percent_encode_query_value(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            let upper = hex::encode_upper([byte]);
+            out.push_str(&upper);
+        }
+    }
+    out
+}
+
+fn percent_decode_form_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Ok(s), Some(hi_lo)) =
+                    (std::str::from_utf8(&bytes[i + 1..i + 3]), Some(i + 3))
+                    && let Ok(val) = u8::from_str_radix(s, 16)
+                {
+                    out.push(val);
+                    i = hi_lo;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Build a pre-filled Gumroad checkout URL attaching `email`, `user_id`, and `plan`
+/// so Gumroad's Ping webhook maps the purchase back to the exact Natalis user account.
+pub fn build_gumroad_checkout_url(
+    config: &BillingConfig,
+    user: &UserRecord,
+    plan_id: &str,
+) -> Result<String, BillingError> {
+    let clean_plan = plan_id.trim();
+    if !matches!(clean_plan, "pro_monthly" | "pro_yearly" | "chart_pass") {
+        return Err(BillingError::InvalidPlan(clean_plan.to_string()));
+    }
+
+    let base_url = config.gumroad_url_for_plan(clean_plan).ok_or_else(|| {
+        BillingError::NotConfigured(format!(
+            "Gumroad product URL for plan '{clean_plan}' is not configured"
+        ))
+    })?;
+
+    let sep = if base_url.contains('?') { '&' } else { '?' };
+    let encoded_email = percent_encode_query_value(&user.email);
+    let encoded_uid = percent_encode_query_value(&user.id.to_string());
+    let encoded_plan = percent_encode_query_value(clean_plan);
+    Ok(format!(
+        "{base_url}{sep}wanted=true&email={encoded_email}&user_id={encoded_uid}&plan={encoded_plan}"
+    ))
+}
+
+/// Verify the Gumroad webhook URL token (`?token=...`) in constant time.
+#[must_use]
+pub fn verify_gumroad_token(expected: &str, provided: &str) -> bool {
+    let clean_expected = expected.trim();
+    let clean_provided = provided.trim();
+    if clean_expected.is_empty() || clean_provided.is_empty() {
+        return false;
+    }
+    if clean_expected.len() != clean_provided.len() {
+        return false;
+    }
+    bool::from(clean_expected.as_bytes().ct_eq(clean_provided.as_bytes()))
+}
+
+fn parse_gumroad_payload(content_type: Option<&str>, raw_body: &[u8]) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let trimmed_body = std::str::from_utf8(raw_body).unwrap_or_default().trim();
+    if trimmed_body.is_empty() {
+        return map;
+    }
+
+    let looks_json = content_type
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"))
+        || trimmed_body.starts_with('{');
+
+    if looks_json && let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(trimmed_body) {
+        for (k, v) in obj {
+            match v {
+                Value::String(s) => {
+                    map.insert(k, s);
+                }
+                Value::Bool(b) => {
+                    map.insert(k, b.to_string());
+                }
+                Value::Number(n) => {
+                    map.insert(k, n.to_string());
+                }
+                Value::Object(nested) if k == "url_params" => {
+                    for (nk, nv) in nested {
+                        if let Some(ns) = nv.as_str() {
+                            map.insert(format!("url_params[{nk}]"), ns.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return map;
+    }
+
+    for pair in trimmed_body.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k_raw, v_raw) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode_form_component(k_raw);
+        let val = percent_decode_form_component(v_raw);
+        map.insert(key, val);
+    }
+    map
+}
+
+fn is_truthy_flag(map: &BTreeMap<String, String>, key: &str) -> bool {
+    map.get(key)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .is_some_and(|s| matches!(s.as_str(), "true" | "1" | "yes"))
+}
+
+fn non_empty_field<'a>(map: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    map.get(key).map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
+fn gumroad_url_slug(url: &str) -> Option<&str> {
+    let without_query = url.split('?').next().unwrap_or(url);
+    let trimmed = without_query.trim_end_matches('/');
+    trimmed
+        .rsplit('/')
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn infer_gumroad_plan(map: &BTreeMap<String, String>, config: &BillingConfig) -> String {
+    if let Some(plan) = non_empty_field(map, "url_params[plan]")
+        && matches!(plan, "pro_monthly" | "pro_yearly" | "chart_pass")
+    {
+        return plan.to_string();
+    }
+
+    let candidate_ids = [
+        non_empty_field(map, "product_id"),
+        non_empty_field(map, "short_product_id"),
+        non_empty_field(map, "permalink"),
+        non_empty_field(map, "product_permalink"),
+    ];
+
+    for plan in ["pro_yearly", "pro_monthly", "chart_pass"] {
+        if let Some(cfg_id) = config.gumroad_product_id_for_plan(plan)
+            && candidate_ids.contains(&Some(cfg_id))
+        {
+            return plan.to_string();
+        }
+        if let Some(cfg_url) = config.gumroad_url_for_plan(plan)
+            && let Some(slug) = gumroad_url_slug(cfg_url)
+            && candidate_ids.contains(&Some(slug))
+        {
+            return plan.to_string();
+        }
+    }
+
+    if let Some(recurrence) = non_empty_field(map, "recurrence") {
+        if recurrence.eq_ignore_ascii_case("yearly") {
+            return "pro_yearly".to_string();
+        }
+        if !recurrence.is_empty() {
+            return "pro_monthly".to_string();
+        }
+    }
+
+    if non_empty_field(map, "subscription_id").is_some() {
+        "pro_monthly".to_string()
+    } else {
+        "chart_pass".to_string()
+    }
+}
+
+/// Process a token-verified Gumroad Ping webhook idempotently.
+/// Updates `subscriptions` (`provider = 'gumroad'`), `users.tier`, and Chart Pass credits.
+pub async fn process_gumroad_webhook(
+    pool: &PgPool,
+    config: &BillingConfig,
+    content_type: Option<&str>,
+    raw_body: &[u8],
+) -> Result<WebhookOutcome, BillingError> {
+    let map = parse_gumroad_payload(content_type, raw_body);
+    let payload_hash = hex::encode(Sha256::digest(raw_body));
+
+    if let Some(expected_seller) = config
+        .gumroad_seller_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let provided_seller = non_empty_field(&map, "seller_id").unwrap_or_default();
+        if provided_seller != expected_seller {
+            return Err(BillingError::Unauthorized(
+                "Gumroad seller_id mismatch".to_string(),
+            ));
+        }
+    }
+
+    if is_truthy_flag(&map, "test") {
+        return Ok(WebhookOutcome {
+            event_name: "gumroad.test".to_string(),
+            applied: false,
+            duplicate: false,
+            detail: "test_ping_acknowledged".to_string(),
+        });
+    }
+
+    let resource_name = non_empty_field(&map, "resource_name").unwrap_or("sale");
+    let sale_id = non_empty_field(&map, "sale_id");
+    let subscription_id = non_empty_field(&map, "subscription_id");
+    let plan = infer_gumroad_plan(&map, config);
+    let refunded = is_truthy_flag(&map, "refunded");
+    let cancelled = is_truthy_flag(&map, "cancelled")
+        || non_empty_field(&map, "subscription_cancelled_at").is_some()
+        || resource_name == "cancellation";
+    let ended = is_truthy_flag(&map, "ended")
+        || non_empty_field(&map, "subscription_ended_at").is_some()
+        || matches!(
+            resource_name,
+            "subscription_ended" | "subscription_restarted_failed"
+        );
+
+    let mut user: Option<UserRecord> = None;
+    if let Some(uid_str) = non_empty_field(&map, "url_params[user_id]")
+        && let Ok(uid) = Uuid::parse_str(uid_str)
+    {
+        user = find_user_by_id(pool, uid).await?;
+    }
+    if user.is_none()
+        && let Some(email_raw) = non_empty_field(&map, "email")
+        && let Ok(email) = normalize_email(email_raw)
+    {
+        user = find_user_by_email(pool, &email).await?;
+    }
+    if user.is_none()
+        && let Some(sub_id) = subscription_id
+    {
+        let ext_id = format!("gumroad_{sub_id}");
+        let row = sqlx::query(
+            "SELECT user_id FROM subscriptions WHERE external_subscription_id = $1 LIMIT 1",
+        )
+        .bind(&ext_id)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(r) = row {
+            let uid: Uuid = r.get("user_id");
+            user = find_user_by_id(pool, uid).await?;
+        }
+    }
+
+    let Some(user) = user else {
+        return Ok(WebhookOutcome {
+            event_name: format!("gumroad.{resource_name}"),
+            applied: false,
+            duplicate: false,
+            detail: "unknown_user".to_string(),
+        });
+    };
+
+    let is_one_time_pass = plan == "chart_pass" && subscription_id.is_none();
+    let event_key = if is_one_time_pass {
+        let base_id = sale_id.unwrap_or(&payload_hash[..16]);
+        if refunded {
+            format!("gumroad:refund:{base_id}")
+        } else {
+            format!("gumroad:chart_pass:{base_id}")
+        }
+    } else {
+        let base_id = subscription_id.or(sale_id).unwrap_or(&payload_hash[..16]);
+        let status_tag = if ended || refunded {
+            "expired"
+        } else if cancelled {
+            "cancelled"
+        } else {
+            "active"
+        };
+        format!(
+            "gumroad:{resource_name}:{status_tag}:{base_id}:{}",
+            &payload_hash[..8]
+        )
+    };
+
+    let mut tx = pool.begin().await?;
+    let inserted = sqlx::query(
+        "INSERT INTO billing_events (event_key, provider, event_name, user_id, payload_hash) \
+         VALUES ($1, 'gumroad', $2, $3, $4) \
+         ON CONFLICT (event_key) DO NOTHING \
+         RETURNING event_key",
+    )
+    .bind(&event_key)
+    .bind(resource_name)
+    .bind(user.id)
+    .bind(&payload_hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if inserted.is_none() {
+        tx.commit().await?;
+        return Ok(WebhookOutcome {
+            event_name: format!("gumroad.{resource_name}"),
+            applied: false,
+            duplicate: true,
+            detail: "duplicate_event_ignored".to_string(),
+        });
+    }
+
+    let outcome_detail = if is_one_time_pass {
+        if refunded {
+            sqlx::query(
+                "UPDATE users SET \
+                     report_credits = GREATEST(0, report_credits - $2), \
+                     ask_credits = GREATEST(0, ask_credits - $3), \
+                     updated_at = NOW() \
+                 WHERE id = $1",
+            )
+            .bind(user.id)
+            .bind(CHART_PASS_REPORT_CREDITS)
+            .bind(CHART_PASS_ASK_CREDITS)
+            .execute(&mut *tx)
+            .await?;
+            "chart_pass_credits_revoked".to_string()
+        } else {
+            sqlx::query(
+                "UPDATE users SET \
+                     report_credits = report_credits + $2, \
+                     ask_credits = ask_credits + $3, \
+                     updated_at = NOW() \
+                 WHERE id = $1",
+            )
+            .bind(user.id)
+            .bind(CHART_PASS_REPORT_CREDITS)
+            .bind(CHART_PASS_ASK_CREDITS)
+            .execute(&mut *tx)
+            .await?;
+            "chart_pass_credits_granted".to_string()
+        }
+    } else {
+        let status = if ended || refunded {
+            "expired"
+        } else if cancelled {
+            "cancelled"
+        } else {
+            "active"
+        };
+        let ext_sub_id = format!(
+            "gumroad_{}",
+            subscription_id.or(sale_id).unwrap_or(&payload_hash[..16])
+        );
+        let period_sql = if status == "active" {
+            if plan == "pro_yearly" {
+                "NOW() + INTERVAL '1 year'"
+            } else {
+                "NOW() + INTERVAL '32 days'"
+            }
+        } else {
+            "NULL"
+        };
+
+        let query_str = format!(
+            "INSERT INTO subscriptions \
+             (id, user_id, provider, external_subscription_id, external_customer_id, plan, status, current_period_end, customer_portal_url) \
+             VALUES ($1, $2, 'gumroad', $3, '', $4, $5, {period_sql}, $6) \
+             ON CONFLICT (external_subscription_id) DO UPDATE SET \
+                 provider = 'gumroad', \
+                 plan = EXCLUDED.plan, \
+                 status = EXCLUDED.status, \
+                 current_period_end = COALESCE(EXCLUDED.current_period_end, subscriptions.current_period_end), \
+                 customer_portal_url = EXCLUDED.customer_portal_url, \
+                 updated_at = NOW()"
+        );
+        sqlx::query(&query_str)
+            .bind(Uuid::new_v4())
+            .bind(user.id)
+            .bind(&ext_sub_id)
+            .bind(&plan)
+            .bind(status)
+            .bind(DEFAULT_GUMROAD_PORTAL_URL)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            "UPDATE users SET \
+                 tier = CASE WHEN EXISTS ( \
+                     SELECT 1 FROM subscriptions \
+                     WHERE user_id = $1 AND status IN ('active', 'on_trial', 'cancelled') \
+                 ) THEN 'pro' ELSE 'free' END, \
+                 updated_at = NOW() \
+             WHERE id = $1",
+        )
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+
+        format!("subscription_synced:{status}")
+    };
+
+    tx.commit().await?;
+
+    Ok(WebhookOutcome {
+        event_name: format!("gumroad.{resource_name}"),
+        applied: true,
+        duplicate: false,
+        detail: outcome_detail,
+    })
 }
 
 /// Create a hosted Dodo Payments checkout session for an authenticated user and plan ID.
@@ -980,5 +1494,76 @@ mod tests {
 
         cfg.api_base_url = Some("http://127.0.0.1:9999/".to_string());
         assert_eq!(cfg.effective_api_base_url(), "http://127.0.0.1:9999");
+    }
+
+    #[test]
+    fn gumroad_provider_checkout_url_and_token_verification() {
+        let mut cfg = BillingConfig::default();
+        assert_eq!(cfg.effective_provider(), "dodo");
+
+        cfg.active_provider = Some("gumroad".to_string());
+        cfg.gumroad_pro_monthly_url = Some("https://natalis.gumroad.com/l/pro-monthly".to_string());
+        cfg.gumroad_pro_yearly_url =
+            Some("https://natalis.gumroad.com/l/pro-yearly?ref=app".to_string());
+        cfg.gumroad_chart_pass_url = Some("https://natalis.gumroad.com/l/chart-pass".to_string());
+
+        assert_eq!(cfg.effective_provider(), "gumroad");
+        assert!(cfg.is_checkout_configured());
+
+        let user = UserRecord {
+            id: Uuid::nil(),
+            email: "user+test@example.com".to_string(),
+            password_hash: None,
+            display_name: "Test".to_string(),
+            tier: "free".to_string(),
+            report_credits: 0,
+            ask_credits: 0,
+            email_verified: true,
+        };
+        let url_monthly = build_gumroad_checkout_url(&cfg, &user, "pro_monthly");
+        assert!(url_monthly.as_ref().is_ok_and(|u| {
+            u.starts_with("https://natalis.gumroad.com/l/pro-monthly?wanted=true&")
+                && u.contains("email=user%2Btest%40example.com")
+                && u.contains("plan=pro_monthly")
+        }));
+        let url_yearly = build_gumroad_checkout_url(&cfg, &user, "pro_yearly");
+        assert!(url_yearly.as_ref().is_ok_and(|u| {
+            u.starts_with("https://natalis.gumroad.com/l/pro-yearly?ref=app&wanted=true&")
+                && u.contains("plan=pro_yearly")
+        }));
+
+        assert!(verify_gumroad_token("secret123", "secret123"));
+        assert!(!verify_gumroad_token("secret123", "secret124"));
+        assert!(!verify_gumroad_token("", ""));
+    }
+
+    #[test]
+    fn gumroad_payload_parser_and_plan_inference_work() {
+        let cfg = BillingConfig {
+            gumroad_pro_monthly_url: Some("https://natalis.gumroad.com/l/pro-monthly".to_string()),
+            gumroad_pro_yearly_url: Some("https://natalis.gumroad.com/l/pro-yearly".to_string()),
+            gumroad_chart_pass_url: Some("https://natalis.gumroad.com/l/chart-pass".to_string()),
+            ..Default::default()
+        };
+
+        let form = b"sale_id=s1&email=ada%40example.com&url_params%5Buser_id%5D=123&url_params%5Bplan%5D=pro_yearly&test=true";
+        let map = parse_gumroad_payload(Some("application/x-www-form-urlencoded"), form);
+        assert_eq!(
+            map.get("email").map(String::as_str),
+            Some("ada@example.com")
+        );
+        assert_eq!(
+            map.get("url_params[user_id]").map(String::as_str),
+            Some("123")
+        );
+        assert_eq!(infer_gumroad_plan(&map, &cfg), "pro_yearly");
+
+        let json_body = br#"{"permalink":"chart-pass","email":"bob@example.com"}"#;
+        let jmap = parse_gumroad_payload(Some("application/json"), json_body);
+        assert_eq!(infer_gumroad_plan(&jmap, &cfg), "chart_pass");
+
+        let mut rec_map = BTreeMap::new();
+        rec_map.insert("recurrence".to_string(), "monthly".to_string());
+        assert_eq!(infer_gumroad_plan(&rec_map, &cfg), "pro_monthly");
     }
 }

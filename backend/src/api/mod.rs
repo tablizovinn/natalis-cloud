@@ -29,7 +29,7 @@ use crate::api::alerts::{
 };
 use crate::api::billing::{
     BillingRuntime, billing_checkout_handler, billing_plans_handler, billing_portal_handler,
-    dodo_webhook_handler,
+    dodo_webhook_handler, gumroad_webhook_handler,
 };
 use crate::api::rate_limit::IpRateLimiter;
 use crate::api::saas::{
@@ -361,6 +361,10 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
     let mut router = Router::new()
         .route("/api/v1/health", get(health_handler))
         .route("/api/v1/billing/webhook", post(dodo_webhook_handler))
+        .route(
+            "/api/v1/billing/gumroad/webhook",
+            post(gumroad_webhook_handler),
+        )
         .merge(math_routes)
         .merge(interpret_routes)
         .merge(saas_routes)

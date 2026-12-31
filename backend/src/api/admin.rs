@@ -365,11 +365,14 @@ pub async fn admin_overview_handler(
         })
         .collect();
 
-    let billing_environment = billing_rt
-        .config
-        .environment
-        .clone()
-        .unwrap_or_else(|| "auto".to_string());
+    let billing_environment = if billing_rt.config.effective_provider() == "gumroad" {
+        "gumroad".to_string()
+    } else {
+        format!(
+            "dodo:{}",
+            billing_rt.config.environment.as_deref().unwrap_or("auto")
+        )
+    };
 
     Ok(Json(AdminOverviewResponse {
         environment: if auth_rt.robots_noindex {

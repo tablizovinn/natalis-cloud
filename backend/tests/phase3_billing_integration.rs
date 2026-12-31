@@ -170,6 +170,7 @@ fn sample_billing_config(api_base_url: Option<String>) -> BillingConfig {
         pro_monthly_product_id: Some("pdt_pro_monthly".to_string()),
         pro_yearly_product_id: Some("pdt_pro_yearly".to_string()),
         chart_pass_product_id: Some("pdt_chart_pass".to_string()),
+        ..Default::default()
     }
 }
 

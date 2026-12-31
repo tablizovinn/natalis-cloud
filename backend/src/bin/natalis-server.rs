@@ -149,9 +149,11 @@ async fn run() -> Result<(), String> {
 
     let billing = load_billing_config_from_env();
     info!(
+        billing_provider = billing.effective_provider(),
         billing_checkout_configured = billing.is_checkout_configured(),
-        billing_webhook_configured = billing.is_webhook_configured(),
-        "initialized Dodo Payments billing config"
+        billing_dodo_webhook_configured = billing.is_webhook_configured(),
+        billing_gumroad_webhook_configured = billing.is_gumroad_webhook_configured(),
+        "initialized dual-provider billing config (Dodo Payments + Gumroad)"
     );
 
     let alerts = load_alerts_config_from_env()?;
@@ -349,6 +351,7 @@ fn load_billing_config_from_env() -> BillingConfig {
         .map(|origin| format!("{}/?billing=success", origin.trim_end_matches('/')));
 
     BillingConfig {
+        active_provider: non_empty_env("BILLING_PROVIDER"),
         api_key: non_empty_env("DODO_PAYMENTS_API_KEY"),
         webhook_secret: non_empty_env("DODO_PAYMENTS_WEBHOOK_SECRET"),
         environment: non_empty_env("DODO_PAYMENTS_ENVIRONMENT"),
@@ -357,6 +360,14 @@ fn load_billing_config_from_env() -> BillingConfig {
         pro_monthly_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_PRO_MONTHLY"),
         pro_yearly_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_PRO_YEARLY"),
         chart_pass_product_id: non_empty_env("DODO_PAYMENTS_PRODUCT_CHART_PASS"),
+        gumroad_seller_id: non_empty_env("GUMROAD_SELLER_ID"),
+        gumroad_webhook_token: non_empty_env("GUMROAD_WEBHOOK_TOKEN"),
+        gumroad_pro_monthly_url: non_empty_env("GUMROAD_PRODUCT_PRO_MONTHLY_URL"),
+        gumroad_pro_yearly_url: non_empty_env("GUMROAD_PRODUCT_PRO_YEARLY_URL"),
+        gumroad_chart_pass_url: non_empty_env("GUMROAD_PRODUCT_CHART_PASS_URL"),
+        gumroad_pro_monthly_id: non_empty_env("GUMROAD_PRODUCT_PRO_MONTHLY_ID"),
+        gumroad_pro_yearly_id: non_empty_env("GUMROAD_PRODUCT_PRO_YEARLY_ID"),
+        gumroad_chart_pass_id: non_empty_env("GUMROAD_PRODUCT_CHART_PASS_ID"),
     }
 }
 

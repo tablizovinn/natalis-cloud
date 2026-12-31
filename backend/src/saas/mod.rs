@@ -29,9 +29,10 @@ pub use auth::{
 pub use billing::{
     BillingConfig, BillingError, BillingPlanInfo, CHART_PASS_ASK_CREDITS,
     CHART_PASS_REPORT_CREDITS, DEFAULT_DODO_LIVE_API_URL, DEFAULT_DODO_TEST_API_URL,
-    SubscriptionSummary, WEBHOOK_TIMESTAMP_TOLERANCE_SECS, WebhookOutcome, build_plans_catalog,
-    create_dodo_checkout_session, create_dodo_portal_session, get_latest_subscription,
-    get_latest_subscription_customer_id, process_dodo_webhook, verify_dodo_signature,
+    DEFAULT_GUMROAD_PORTAL_URL, SubscriptionSummary, WEBHOOK_TIMESTAMP_TOLERANCE_SECS,
+    WebhookOutcome, build_gumroad_checkout_url, build_plans_catalog, create_dodo_checkout_session,
+    create_dodo_portal_session, get_latest_subscription, get_latest_subscription_customer_id,
+    process_dodo_webhook, process_gumroad_webhook, verify_dodo_signature, verify_gumroad_token,
 };
 pub use oauth::{
     DEFAULT_GOOGLE_AUTH_URL, DEFAULT_GOOGLE_TOKEN_URL, DEFAULT_GOOGLE_USERINFO_URL,

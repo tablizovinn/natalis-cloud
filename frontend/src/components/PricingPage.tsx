@@ -264,8 +264,8 @@ export function PricingPage({
             <summary>Can I cancel my Natalis Pro subscription anytime?</summary>
             <p>
               Yes. Cancel anytime in 1 click via Account &amp; Billing &rarr; Manage Billing &amp;
-              Invoices (hosted securely by Dodo Payments). You keep Pro access through the end of
-              your paid billing cycle.
+              Invoices (hosted securely by our Merchant of Record). You keep Pro access through the
+              end of your paid billing cycle.
             </p>
           </details>
           <details className="faq-item">
@@ -280,7 +280,7 @@ export function PricingPage({
 
       <p className="pricing-footnote">
         Payments, invoicing, and global sales tax/VAT are handled securely by our Merchant of
-        Record, <strong>Dodo Payments</strong>. Subscriptions can be managed or canceled anytime from your
+        Record (Gumroad / Dodo Payments). Subscriptions can be managed or canceled anytime from your
         Account &amp; Billing portal. See our{' '}
         <a
           href="/legal/refunds"

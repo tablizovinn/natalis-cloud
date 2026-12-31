@@ -765,7 +765,7 @@ export function AuthModal({
                 </div>
                 <p className="billing-mor-note muted">
                   Pro also unlocks Weekly Peak Transit (&le; 1.0&deg;) email alerts. Payments &amp;
-                  taxes handled by Dodo Payments.
+                  taxes handled by our Merchant of Record.
                 </p>
               </div>
             )}
@@ -790,7 +790,7 @@ export function AuthModal({
                     alert settings.{' '}
                     {isPro && (
                       <strong>
-                        Cancel your active Dodo Payments subscription first via Manage Billing.
+                        Cancel your active subscription first via Manage Billing.
                       </strong>
                     )}
                   </p>

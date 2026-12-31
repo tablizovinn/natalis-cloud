@@ -10,13 +10,15 @@ use crate::api::saas::{AuthRuntime, require_user, resolve_optional_user};
 use crate::api::{ApiError, AppState};
 use crate::saas::analytics::record_daily_event;
 use crate::saas::billing::{
-    BillingConfig, BillingError, BillingPlanInfo, SubscriptionSummary, build_plans_catalog,
-    create_dodo_checkout_session, create_dodo_portal_session, get_latest_subscription,
-    get_latest_subscription_customer_id, process_dodo_webhook, verify_dodo_signature,
+    BillingConfig, BillingError, BillingPlanInfo, SubscriptionSummary, build_gumroad_checkout_url,
+    build_plans_catalog, create_dodo_checkout_session, create_dodo_portal_session,
+    get_latest_subscription, get_latest_subscription_customer_id, process_dodo_webhook,
+    process_gumroad_webhook, verify_dodo_signature, verify_gumroad_token,
 };
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, Query, State};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
@@ -45,6 +47,12 @@ pub struct CheckoutRequest {
 #[derive(Debug, Serialize)]
 pub struct CheckoutResponse {
     pub checkout_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GumroadWebhookQuery {
+    #[serde(default)]
+    pub token: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,7 +104,7 @@ pub async fn billing_plans_handler(
     }))
 }
 
-/// `POST /api/v1/billing/checkout` — Creates a Dodo Payments hosted checkout session for the signed-in user.
+/// `POST /api/v1/billing/checkout` — Creates a hosted checkout URL via the active provider (`gumroad` or `dodo`).
 pub async fn billing_checkout_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
@@ -105,16 +113,21 @@ pub async fn billing_checkout_handler(
     Json(payload): Json<CheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
-    let checkout_url =
+    let checkout_url = if billing_rt.config.effective_provider() == "gumroad" {
+        build_gumroad_checkout_url(&billing_rt.config, &user, &payload.plan)
+            .map_err(map_billing_error)?
+    } else {
         create_dodo_checkout_session(&billing_rt.http, &billing_rt.config, &user, &payload.plan)
             .await
-            .map_err(map_billing_error)?;
+            .map_err(map_billing_error)?
+    };
     record_daily_event(&state.pool, "billing:checkout_started").await;
 
     Ok(Json(CheckoutResponse { checkout_url }))
 }
 
-/// `POST /api/v1/billing/portal` — Generates a fresh passwordless Dodo Payments billing portal link.
+/// `POST /api/v1/billing/portal` — Returns the stored portal URL (e.g. Gumroad Library)
+/// or creates a fresh passwordless Dodo Payments billing portal link.
 pub async fn billing_portal_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
@@ -122,6 +135,18 @@ pub async fn billing_portal_handler(
     headers: HeaderMap,
 ) -> Result<Json<PortalResponse>, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
+    if let Some(sub) = get_latest_subscription(&state.pool, user.id)
+        .await
+        .map_err(|e| ApiError::internal("database_error", e.to_string()))?
+    {
+        let stored_url = sub.customer_portal_url.trim();
+        if !stored_url.is_empty() {
+            return Ok(Json(PortalResponse {
+                customer_portal_url: stored_url.to_string(),
+            }));
+        }
+    }
+
     let customer_id = get_latest_subscription_customer_id(&state.pool, user.id)
         .await
         .map_err(|e| ApiError::internal("database_error", e.to_string()))?;
@@ -141,6 +166,70 @@ pub async fn billing_portal_handler(
     Ok(Json(PortalResponse {
         customer_portal_url,
     }))
+}
+
+/// `POST /api/v1/billing/gumroad/webhook?token=...` — Verifies the Gumroad Ping token
+/// and updates `subscriptions` (`provider = 'gumroad'`), `users.tier`, and Chart Pass credits.
+pub async fn gumroad_webhook_handler(
+    State(state): State<AppState>,
+    Extension(billing_rt): Extension<BillingRuntime>,
+    Query(query): Query<GumroadWebhookQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let Some(expected_token) = billing_rt
+        .config
+        .gumroad_webhook_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(ApiError::service_unavailable(
+            "billing_not_configured",
+            "GUMROAD_WEBHOOK_TOKEN is not configured on this server.",
+            None,
+        ));
+    };
+
+    if !verify_gumroad_token(expected_token, &query.token) {
+        warn!("rejected Gumroad webhook with invalid or missing token");
+        return Err(ApiError::unauthorized(
+            "invalid_signature",
+            "Invalid webhook token.",
+        ));
+    }
+
+    let content_type = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    let outcome = process_gumroad_webhook(&state.pool, &billing_rt.config, content_type, &body)
+        .await
+        .map_err(map_billing_error)?;
+
+    if outcome.applied && !outcome.duplicate {
+        if outcome.detail == "subscription_synced:active" {
+            record_daily_event(&state.pool, "billing:pro_activated").await;
+        } else if outcome.detail == "chart_pass_credits_granted" {
+            record_daily_event(&state.pool, "billing:chart_pass_granted").await;
+        }
+    }
+
+    info!(
+        event = %outcome.event_name,
+        applied = outcome.applied,
+        duplicate = outcome.duplicate,
+        detail = %outcome.detail,
+        "processed Gumroad webhook"
+    );
+
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "event": outcome.event_name,
+            "applied": outcome.applied,
+            "duplicate": outcome.duplicate,
+            "detail": outcome.detail,
+        })),
+    ))
 }
 
 /// `POST /api/v1/billing/webhook` — Verifies Dodo Payments Standard Webhooks HMAC-SHA256
@@ -223,6 +312,7 @@ fn map_billing_error(err: BillingError) -> ApiError {
         BillingError::InvalidPlan(msg) | BillingError::InvalidPayload(msg) => {
             ApiError::unprocessable("invalid_billing_request", msg, None)
         }
+        BillingError::Unauthorized(msg) => ApiError::unauthorized("invalid_signature", msg),
         BillingError::NotConfigured(msg) => {
             ApiError::service_unavailable("billing_not_configured", msg, None)
         }
