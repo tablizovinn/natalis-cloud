@@ -27,6 +27,7 @@ import { ChartTables } from './ChartTables';
 import { MarkdownProse } from './MarkdownProse';
 import { NatalWheel } from './NatalWheel';
 import { SaasGateBanner } from './SaasGateBanner';
+import { TimezoneSelect } from './TimezoneSelect';
 import type { PartnerBFormState } from '../utils/partnerState';
 
 interface CompositePanelProps {
@@ -550,12 +551,7 @@ export function CompositePanel({
             </div>
             <div className="field">
               <label htmlFor="comp-tz-b">Partner B IANA Timezone</label>
-              <input
-                id="comp-tz-b"
-                type="text"
-                value={timezoneB}
-                onChange={(e) => setTimezoneB(e.target.value)}
-              />
+              <TimezoneSelect id="comp-tz-b" value={timezoneB} onChange={setTimezoneB} />
             </div>
           </div>
         )}

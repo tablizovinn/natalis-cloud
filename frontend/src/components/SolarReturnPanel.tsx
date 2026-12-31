@@ -25,6 +25,7 @@ import {
 import { ASPECT_COLORS, ASPECT_GLYPHS, POINT_GLYPHS } from '../wheel/geometry';
 import { MarkdownProse } from './MarkdownProse';
 import { SaasGateBanner } from './SaasGateBanner';
+import { TimezoneSelect } from './TimezoneSelect';
 
 interface SolarReturnPanelProps {
   natalRequest: NatalChartApiRequest;
@@ -415,12 +416,7 @@ export function SolarReturnPanel({
             </div>
             <div className="field">
               <label htmlFor="sr-tz">IANA Timezone</label>
-              <input
-                id="sr-tz"
-                type="text"
-                value={relocTz}
-                onChange={(e) => setRelocTz(e.target.value)}
-              />
+              <TimezoneSelect id="sr-tz" value={relocTz} onChange={setRelocTz} />
             </div>
           </div>
         )}

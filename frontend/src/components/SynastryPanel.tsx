@@ -28,6 +28,7 @@ import { downloadSynastryShareCard } from '../utils/shareCards';
 import type { PartnerBFormState } from '../utils/partnerState';
 import { MarkdownProse } from './MarkdownProse';
 import { SaasGateBanner } from './SaasGateBanner';
+import { TimezoneSelect } from './TimezoneSelect';
 
 interface SynastryPanelProps {
   natalRequest: NatalChartApiRequest;
@@ -581,12 +582,7 @@ export function SynastryPanel({
             </div>
             <div className="field">
               <label htmlFor="syn-tz-b">Partner B IANA Timezone</label>
-              <input
-                id="syn-tz-b"
-                type="text"
-                value={timezoneB}
-                onChange={(e) => setTimezoneB(e.target.value)}
-              />
+              <TimezoneSelect id="syn-tz-b" value={timezoneB} onChange={setTimezoneB} />
             </div>
           </div>
         )}

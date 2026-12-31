@@ -219,7 +219,7 @@ test.describe('Natalis End-to-End (Native Production Bundle + Rust API + Postgre
     await expect(page.locator('.time-machine-scrubber')).toBeVisible();
     await page.getByLabel('Transit Date').fill('2026-03-01');
     await page.getByLabel('Transit Local Time').fill('08:00:00');
-    await page.locator('#transit-tz').fill('Africa/Johannesburg');
+    await page.locator('#transit-tz').selectOption('Africa/Johannesburg');
     await page.getByRole('button', { name: 'Calculate Transits' }).click();
 
     await expect(page.getByText(/Outer Ring: Transits/i)).toBeVisible();
@@ -334,7 +334,7 @@ test.describe('Natalis End-to-End (Native Production Bundle + Rust API + Postgre
     await expect(page.locator('.time-machine-scrubber')).toBeVisible();
     await page.getByLabel('Target Date').fill('2026-07-02');
     await page.getByLabel('Target Local Time').fill('12:00:00');
-    await page.locator('#prog-tz').fill('UTC');
+    await page.locator('#prog-tz').selectOption('UTC');
     await page.getByRole('button', { name: 'Calculate Progressions' }).click();
 
     await expect(page.getByText(/Outer Ring: Secondary Progressions \(Age 26\.5 yrs\)/i)).toBeVisible();

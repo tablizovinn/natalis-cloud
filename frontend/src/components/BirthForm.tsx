@@ -22,6 +22,7 @@ import {
   parseCoordinate,
   parseCoordinatePair,
 } from '../utils/coordinates';
+import { TimezoneSelect } from './TimezoneSelect';
 import type {
   AmbiguousTimeDetails,
   DstDisambiguation,
@@ -978,12 +979,7 @@ export function BirthForm({
             </div>
             <div className="field">
               <label htmlFor="manual-tz">IANA Timezone</label>
-              <input
-                id="manual-tz"
-                type="text"
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-              />
+              <TimezoneSelect id="manual-tz" value={timezone} onChange={setTimezone} />
             </div>
           </div>
         )}

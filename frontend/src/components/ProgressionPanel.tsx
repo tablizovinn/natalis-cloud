@@ -17,6 +17,7 @@ import type {
 import { ASPECT_COLORS, ASPECT_GLYPHS, POINT_GLYPHS } from '../wheel/geometry';
 import { MarkdownProse } from './MarkdownProse';
 import { SaasGateBanner } from './SaasGateBanner';
+import { TimezoneSelect } from './TimezoneSelect';
 
 interface ProgressionPanelProps {
   natalRequest: NatalChartApiRequest;
@@ -253,11 +254,10 @@ export function ProgressionPanel({
         </div>
         <div className="field">
           <label htmlFor="prog-tz">IANA Timezone</label>
-          <input
+          <TimezoneSelect
             id="prog-tz"
-            type="text"
             value={targetTimezone}
-            onChange={(e) => setTargetTimezone(e.target.value)}
+            onChange={setTargetTimezone}
             required
           />
         </div>

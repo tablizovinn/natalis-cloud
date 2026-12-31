@@ -17,6 +17,7 @@ import type {
 import { ASPECT_COLORS, ASPECT_GLYPHS, POINT_GLYPHS } from '../wheel/geometry';
 import { MarkdownProse } from './MarkdownProse';
 import { SaasGateBanner } from './SaasGateBanner';
+import { TimezoneSelect } from './TimezoneSelect';
 
 interface TransitPanelProps {
   natalRequest: NatalChartApiRequest;
@@ -254,11 +255,10 @@ export function TransitPanel({
         </div>
         <div className="field">
           <label htmlFor="transit-tz">IANA Timezone</label>
-          <input
+          <TimezoneSelect
             id="transit-tz"
-            type="text"
             value={transitTimezone}
-            onChange={(e) => setTransitTimezone(e.target.value)}
+            onChange={setTransitTimezone}
             required
           />
         </div>

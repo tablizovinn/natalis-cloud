@@ -10,6 +10,7 @@ import {
   parseCoordinatePair,
 } from '../utils/coordinates';
 import type { PartnerBFormState } from '../utils/partnerState';
+import { TimezoneSelect } from './TimezoneSelect';
 
 interface PartnerPreset {
   chip: string;
@@ -403,11 +404,10 @@ export function SidebarPartnerB({
             </div>
             <div className="field">
               <label htmlFor="side-partner-tz">IANA Timezone</label>
-              <input
+              <TimezoneSelect
                 id="side-partner-tz"
-                type="text"
                 value={partnerB.timezone}
-                onChange={(e) => onChange({ ...partnerB, timezone: e.target.value })}
+                onChange={(tz) => onChange({ ...partnerB, timezone: tz })}
               />
             </div>
           </div>
