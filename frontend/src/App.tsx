@@ -731,7 +731,17 @@ export function App() {
   return (
     <div className="app-shell">
       <header className="site-header">
-        <div className="brand">
+        <div
+          className="brand"
+          style={{ cursor: 'pointer' }}
+          onClick={() => {
+            if (pricingRoute || legalRoute) {
+              navigateSeoRoute('/');
+            } else {
+              setActiveSection('chart');
+            }
+          }}
+        >
           <span className="brand-mark" aria-hidden="true">
             ✦
           </span>
@@ -744,7 +754,7 @@ export function App() {
         <nav className="top-nav no-print" role="tablist" aria-label="Chart sections">
           {SECTION_TABS.map((tab) => {
             const disabled = !chart && tab.id !== 'chart';
-            const isActive = activeSection === tab.id;
+            const isActive = !pricingRoute && !legalRoute && activeSection === tab.id;
             return (
               <button
                 key={tab.id}
@@ -753,7 +763,15 @@ export function App() {
                 aria-selected={isActive}
                 disabled={disabled}
                 className={isActive ? 'top-nav-tab top-nav-tab-active' : 'top-nav-tab'}
-                onClick={() => setActiveSection(tab.id)}
+                onClick={() => {
+                  if (pricingRoute || legalRoute) {
+                    window.history.pushState({}, '', '/');
+                    setPricingRoute(false);
+                    setLegalRoute(null);
+                    setSeoRoute(null);
+                  }
+                  setActiveSection(tab.id);
+                }}
               >
                 {tab.label}
                 {tab.id === 'ai' && (interpController.isStreaming || askController.isStreaming) && (
