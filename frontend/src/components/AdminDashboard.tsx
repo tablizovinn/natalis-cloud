@@ -7,18 +7,41 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   fetchAdminBillingEvents,
+  fetchAdminHealth,
   fetchAdminOverview,
   fetchAdminUsers,
   runAdminUserAction,
 } from '../api/client';
 import type {
   AdminBillingEventsResponse,
+  AdminHealthResponse,
   AdminOverviewResponse,
   AdminUserAction,
   AdminUserRow,
+  HealthLevel,
 } from '../types/chart';
 
-type AdminTab = 'overview' | 'users' | 'billing' | 'system';
+type AdminTab = 'overview' | 'health' | 'users' | 'billing' | 'system';
+
+const HEALTH_LABELS: Readonly<Record<HealthLevel, string>> = {
+  healthy: 'Healthy',
+  warning: 'Warning',
+  failure: 'Failure',
+};
+
+function fmtUptime(seconds: number): string {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${seconds % 60}s`;
+}
+
+function fmtOptUsd(val: number | null | undefined, decimals = 4): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  return `$${val.toFixed(decimals)}`;
+}
 
 interface AdminDashboardProps {
   onNavigate: (path: string) => void;
@@ -53,6 +76,8 @@ function escapeCsvCell(value: string | number | boolean | null | undefined): str
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
+  const [health, setHealth] = useState<AdminHealthResponse | null>(null);
+  const [autoRefreshHealth, setAutoRefreshHealth] = useState(false);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [billingData, setBillingData] = useState<AdminBillingEventsResponse | null>(null);
@@ -100,15 +125,43 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     }
   }, []);
 
+  const loadHealth = useCallback(async (fresh = false) => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await fetchAdminHealth(fresh);
+      setHealth(data);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load service health.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Keep top-level health status badge fresh on initial load.
+    void loadHealth(false);
+  }, [loadHealth]);
+
   useEffect(() => {
     if (tab === 'overview' || tab === 'system') {
       void loadOverview();
+    } else if (tab === 'health') {
+      void loadHealth(false);
     } else if (tab === 'users') {
       void loadUsers(userSearch);
     } else if (tab === 'billing') {
       void loadBilling();
     }
-  }, [tab, loadOverview, loadUsers, loadBilling, userSearch]);
+  }, [tab, loadOverview, loadHealth, loadUsers, loadBilling, userSearch]);
+
+  useEffect(() => {
+    if (tab !== 'health' || !autoRefreshHealth) return;
+    const timer = window.setInterval(() => {
+      void loadHealth(false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [tab, autoRefreshHealth, loadHealth]);
 
   const handleAction = async (user: AdminUserRow, action: AdminUserAction) => {
     if (!window.confirm(`${user.email}\n\n${ACTION_LABELS[action]}`)) return;
@@ -224,6 +277,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         <div className="legal-nav-tabs" role="tablist" aria-label="Admin sections">
           {([
             ['overview', 'Overview'],
+            ['health', 'API & Health'],
             ['users', 'Users & Support'],
             ['billing', 'Billing & Webhooks'],
             ['system', 'Staging & System'],
@@ -245,7 +299,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           className="btn-chip"
           disabled={loading}
           onClick={() => {
-            if (tab === 'users') void loadUsers(userSearch);
+            if (tab === 'health') void loadHealth(true);
+            else if (tab === 'users') void loadUsers(userSearch);
             else if (tab === 'billing') void loadBilling();
             else void loadOverview();
           }}
@@ -261,17 +316,33 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             Period: {overview?.period_ym ?? '—'} &middot; Zero-PII anonymous funnel analytics
           </p>
         </div>
-        {overview && (
-          <span
-            className={
-              overview.environment === 'staging'
-                ? 'admin-env-badge admin-env-staging'
-                : 'admin-env-badge admin-env-prod'
-            }
-          >
-            {overview.environment.toUpperCase()}
-          </span>
-        )}
+        <div className="admin-badge-group">
+          {health && (
+            <button
+              type="button"
+              className={`admin-health-pill admin-health-${health.overall_status}`}
+              onClick={() => setTab('health')}
+              title="Open API & Services Health"
+            >
+              {health.overall_status === 'healthy'
+                ? 'All Systems Healthy'
+                : health.overall_status === 'warning'
+                  ? `${Math.max(1, health.warnings.length)} Warning${health.warnings.length === 1 ? '' : 's'}`
+                  : `${Math.max(1, health.failures.length)} Failure${health.failures.length === 1 ? '' : 's'}`}
+            </button>
+          )}
+          {overview && (
+            <span
+              className={
+                overview.environment === 'staging'
+                  ? 'admin-env-badge admin-env-staging'
+                  : 'admin-env-badge admin-env-prod'
+              }
+            >
+              {overview.environment.toUpperCase()}
+            </span>
+          )}
+        </div>
       </header>
 
       {errorMsg && (
@@ -282,6 +353,356 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       {actionMsg && (
         <div className="alert alert-info" role="status">
           {actionMsg}
+        </div>
+      )}
+
+      {tab === 'health' && health && (
+        <div className="admin-section-stack">
+          <div
+            className={`admin-health-banner admin-health-banner-${health.overall_status}`}
+            role="status"
+          >
+            <div>
+              <strong>
+                {health.overall_status === 'healthy'
+                  ? 'All core services are healthy.'
+                  : health.overall_status === 'warning'
+                    ? 'Some services need attention.'
+                    : 'One or more critical services are failing.'}
+              </strong>
+              <p className="muted mono admin-health-checked">
+                Last checked: {shortTimestamp(health.checked_at_utc)} UTC
+              </p>
+              {health.failures.length > 0 && (
+                <ul className="admin-health-issues">
+                  {health.failures.map((msg) => (
+                    <li key={`f-${msg}`}>Failure: {msg}</li>
+                  ))}
+                </ul>
+              )}
+              {health.warnings.length > 0 && (
+                <ul className="admin-health-issues">
+                  {health.warnings.map((msg) => (
+                    <li key={`w-${msg}`}>Warning: {msg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <label className="admin-auto-refresh">
+              <input
+                type="checkbox"
+                checked={autoRefreshHealth}
+                onChange={(e) => setAutoRefreshHealth(e.target.checked)}
+              />
+              <span>Auto-refresh (30s)</span>
+            </label>
+          </div>
+
+          <div className="admin-service-grid">
+            <section className={`admin-panel admin-service-card admin-card-${health.openrouter.status}`}>
+              <div className="admin-service-head">
+                <h3>OpenRouter AI</h3>
+                <span className={`admin-health-pill admin-health-${health.openrouter.status}`}>
+                  {HEALTH_LABELS[health.openrouter.status]}
+                </span>
+              </div>
+              {health.openrouter.probe?.reachable ? (
+                <div className="admin-metric-grid">
+                  <div>
+                    <span className="admin-kpi-label">Today</span>
+                    <strong className="mono">{fmtOptUsd(health.openrouter.probe.usage_daily_usd)}</strong>
+                  </div>
+                  <div>
+                    <span className="admin-kpi-label">7 Days</span>
+                    <strong className="mono">{fmtOptUsd(health.openrouter.probe.usage_weekly_usd)}</strong>
+                  </div>
+                  <div>
+                    <span className="admin-kpi-label">This Month</span>
+                    <strong className="mono">{fmtOptUsd(health.openrouter.probe.usage_monthly_usd)}</strong>
+                  </div>
+                  <div>
+                    <span className="admin-kpi-label">All-Time</span>
+                    <strong className="mono">{fmtOptUsd(health.openrouter.probe.usage_total_usd)}</strong>
+                  </div>
+                  <div>
+                    <span className="admin-kpi-label">Remaining Limit</span>
+                    <strong className="mono">
+                      {health.openrouter.probe.limit_usd === null
+                        ? 'Uncapped'
+                        : fmtOptUsd(health.openrouter.probe.limit_remaining_usd, 2)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="admin-kpi-label">Probe Latency</span>
+                    <strong className="mono">{health.openrouter.probe.latency_ms} ms</strong>
+                  </div>
+                </div>
+              ) : (
+                <p className="muted" style={{ fontSize: '0.84rem' }}>
+                  {health.openrouter.probe?.error ?? health.openrouter.note}
+                </p>
+              )}
+              <div className="admin-service-meta mono">
+                <span>
+                  Models: {health.openrouter.free_model} (Free) &middot; {health.openrouter.pro_model} (Pro)
+                </span>
+                {health.openrouter.fallback_model && (
+                  <span>Fallback: {health.openrouter.fallback_model}</span>
+                )}
+                <span>
+                  Queue: {health.openrouter.queue.active}/{health.openrouter.queue.max_concurrency} active ({health.openrouter.queue.queued} queued)
+                </span>
+                <span>
+                  Since boot: {health.openrouter.telemetry.requests_ok} ok &middot; {health.openrouter.telemetry.upstream_429} 429 &middot; {health.openrouter.telemetry.upstream_5xx} 5xx &middot; {health.openrouter.telemetry.fallback_retries} fallbacks &middot; {health.openrouter.telemetry.network_errors} net err
+                </span>
+                {health.openrouter.telemetry.last_error && (
+                  <span>Last error: {health.openrouter.telemetry.last_error}</span>
+                )}
+              </div>
+              <p className="muted admin-service-note">{health.openrouter.note}</p>
+            </section>
+
+            <section className={`admin-panel admin-service-card admin-card-${health.database.status}`}>
+              <div className="admin-service-head">
+                <h3>PostgreSQL &amp; Storage</h3>
+                <span className={`admin-health-pill admin-health-${health.database.status}`}>
+                  {HEALTH_LABELS[health.database.status]}
+                </span>
+              </div>
+              {health.database.estimated_disk_mb !== null && (
+                <div className="admin-storage-wrap">
+                  <div className="admin-funnel-meta mono">
+                    <span>
+                      Est. Disk: {health.database.estimated_disk_mb.toFixed(1)} MB /{' '}
+                      {health.database.volume_budget_mb.toFixed(0)} MB
+                    </span>
+                    <span>
+                      {Math.min(
+                        100,
+                        Math.round(
+                          (health.database.estimated_disk_mb / health.database.volume_budget_mb) *
+                            100,
+                        ),
+                      )}
+                      %
+                    </span>
+                  </div>
+                  <div className="admin-funnel-track">
+                    <div
+                      className={`admin-storage-bar admin-storage-${health.database.status}`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          (health.database.estimated_disk_mb / health.database.volume_budget_mb) *
+                            100,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="admin-metric-grid">
+                <div>
+                  <span className="admin-kpi-label">Ping Latency</span>
+                  <strong className="mono">{health.database.ping_ms} ms</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">DB Size</span>
+                  <strong className="mono">
+                    {health.database.db_size_mb !== null
+                      ? `${health.database.db_size_mb.toFixed(1)} MB`
+                      : '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">WAL Logs</span>
+                  <strong className="mono">
+                    {health.database.wal_size_mb !== null
+                      ? `${health.database.wal_size_mb.toFixed(1)} MB (${health.database.wal_files ?? 0})`
+                      : 'Restricted'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Cities Loaded</span>
+                  <strong className="mono">
+                    {health.database.locations_count !== null
+                      ? health.database.locations_count.toLocaleString()
+                      : '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Pool Active / Total</span>
+                  <strong className="mono">
+                    {Math.max(0, health.database.pool_size - health.database.pool_idle)} /{' '}
+                    {health.database.pool_size}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Pool Idle</span>
+                  <strong className="mono">{health.database.pool_idle}</strong>
+                </div>
+              </div>
+              {health.database.error && (
+                <p className="admin-service-note">{health.database.error}</p>
+              )}
+            </section>
+
+            <section className={`admin-panel admin-service-card admin-card-${health.api.status}`}>
+              <div className="admin-service-head">
+                <h3>Backend API</h3>
+                <span className={`admin-health-pill admin-health-${health.api.status}`}>
+                  {HEALTH_LABELS[health.api.status]}
+                </span>
+              </div>
+              <div className="admin-metric-grid">
+                <div>
+                  <span className="admin-kpi-label">Uptime</span>
+                  <strong className="mono">{fmtUptime(health.api.uptime_seconds)}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Total Requests</span>
+                  <strong className="mono">{health.api.total_requests.toLocaleString()}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">2xx / 3xx</span>
+                  <strong className="mono">{health.api.status_2xx_3xx.toLocaleString()}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">4xx / 5xx</span>
+                  <strong className="mono">
+                    {health.api.status_4xx} / {health.api.status_5xx}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">5xx Error Rate</span>
+                  <strong className="mono">{health.api.error_rate_5xx_pct.toFixed(2)}%</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Avg Latency</span>
+                  <strong className="mono">{health.api.avg_latency_ms.toFixed(1)} ms</strong>
+                </div>
+              </div>
+            </section>
+
+            <section className={`admin-panel admin-service-card admin-card-${health.billing.status}`}>
+              <div className="admin-service-head">
+                <h3>Billing &amp; Webhooks</h3>
+                <span className={`admin-health-pill admin-health-${health.billing.status}`}>
+                  {HEALTH_LABELS[health.billing.status]}
+                </span>
+              </div>
+              <div className="admin-metric-grid">
+                <div>
+                  <span className="admin-kpi-label">Provider</span>
+                  <strong className="mono">{health.billing.provider}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Checkout</span>
+                  <strong>{health.billing.configured ? 'Active' : 'Paused'}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Past Due Subs</span>
+                  <strong className="mono">{health.billing.past_due_subscriptions}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Environment</span>
+                  <strong className="mono">{health.billing.environment}</strong>
+                </div>
+              </div>
+              <div className="admin-service-meta mono">
+                <span>
+                  Last webhook: {shortTimestamp(health.billing.last_webhook_at)}
+                  {health.billing.last_webhook_event
+                    ? ` (${health.billing.last_webhook_event})`
+                    : ''}
+                </span>
+              </div>
+            </section>
+
+            <section className={`admin-panel admin-service-card admin-card-${health.integrations.status}`}>
+              <div className="admin-service-head">
+                <h3>Email &amp; Integrations</h3>
+                <span className={`admin-health-pill admin-health-${health.integrations.status}`}>
+                  {HEALTH_LABELS[health.integrations.status]}
+                </span>
+              </div>
+              <div className="admin-metric-grid">
+                <div>
+                  <span className="admin-kpi-label">Swiss Ephemeris</span>
+                  <strong>{health.integrations.ephemeris_ready ? 'Ready' : 'Missing'}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Resend Email</span>
+                  <strong>{health.integrations.resend_configured ? 'Configured' : 'Off'}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Emails Sent / Fail</span>
+                  <strong className="mono">
+                    {health.integrations.email_sent_since_boot} /{' '}
+                    {health.integrations.email_failed_since_boot}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Transit Alerts Opt-In</span>
+                  <strong className="mono">{health.integrations.transit_alerts_enabled}</strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">OAuth / Turnstile</span>
+                  <strong>
+                    {health.integrations.google_oauth_enabled ? 'Google On' : 'Google Off'} ·{' '}
+                    {health.integrations.turnstile_enabled ? 'TS On' : 'TS Off'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="admin-kpi-label">Photon Fallback</span>
+                  <strong className="mono">
+                    {health.integrations.photon_calls_since_boot} calls (
+                    {health.integrations.photon_errors_since_boot} err)
+                  </strong>
+                </div>
+              </div>
+              <div className="admin-service-meta mono">
+                <span>Ephemeris: {health.integrations.ephemeris_summary}</span>
+                <span>
+                  Last transit alert: {shortTimestamp(health.integrations.last_transit_alert_sent_at)}
+                </span>
+              </div>
+            </section>
+          </div>
+
+          <section className="admin-panel">
+            <h3>Recent Server &amp; Upstream Errors ({health.recent_errors.length})</h3>
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Time (UTC)</th>
+                    <th>Service</th>
+                    <th>Code</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {health.recent_errors.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="muted">
+                        No server or upstream errors recorded since boot.
+                      </td>
+                    </tr>
+                  ) : (
+                    health.recent_errors.map((err, idx) => (
+                      <tr key={`${err.timestamp_utc}-${idx}`}>
+                        <td className="mono">{shortTimestamp(err.timestamp_utc)}</td>
+                        <td className="mono">{err.service}</td>
+                        <td className="mono">{err.code}</td>
+                        <td className="mono">{err.summary}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 

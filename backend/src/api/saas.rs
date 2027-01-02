@@ -9,6 +9,7 @@
 //! - `POST   /api/v1/vault/charts`
 //! - `DELETE /api/v1/vault/charts/{id}`
 
+use crate::api::telemetry::ApiTelemetry;
 use crate::api::{ApiError, AppState, extract_client_ip};
 use crate::interpreter::AiTier;
 use crate::interpreter::prompts::{ReadingStyle, SectionPrompt};
@@ -44,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -198,6 +200,7 @@ pub async fn auth_config_handler(
 pub async fn register_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
+    Extension(telemetry): Extension<Arc<ApiTelemetry>>,
     headers: HeaderMap,
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(payload): Json<RegisterRequest>,
@@ -269,16 +272,24 @@ pub async fn register_handler(
         .await
         {
             warn!("failed to store email verification code: {err}");
-        } else if let Err(err) = send_verification_code_email(
-            &auth_rt.http,
-            &auth_rt.alerts,
-            &user.email,
-            &user.display_name,
-            &code,
-        )
-        .await
-        {
-            warn!("failed to deliver email verification code: {err}");
+        } else {
+            match send_verification_code_email(
+                &auth_rt.http,
+                &auth_rt.alerts,
+                &user.email,
+                &user.display_name,
+                &code,
+            )
+            .await
+            {
+                Ok(true) => telemetry.record_email(true, None),
+                Ok(false) => {}
+                Err(err) => {
+                    let msg = err.to_string();
+                    telemetry.record_email(false, Some(&msg));
+                    warn!("failed to deliver email verification code: {msg}");
+                }
+            }
         }
     }
 
@@ -454,6 +465,7 @@ pub async fn verify_email_handler(
 pub async fn resend_verification_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
+    Extension(telemetry): Extension<Arc<ApiTelemetry>>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
@@ -503,12 +515,17 @@ pub async fn resend_verification_handler(
     )
     .await
     .map_err(|e| {
-        warn!("failed to resend verification code: {e}");
+        let msg = e.to_string();
+        telemetry.record_email(false, Some(&msg));
+        warn!("failed to resend verification code: {msg}");
         ApiError::internal(
             "email_delivery_failed",
             "Unable to send verification email right now. Please try again shortly.",
         )
     })?;
+    if sent {
+        telemetry.record_email(true, None);
+    }
 
     Ok(Json(serde_json::json!({
         "ok": true,

@@ -2,6 +2,7 @@
 
 import type {
   AdminBillingEventsResponse,
+  AdminHealthResponse,
   AdminOverviewResponse,
   AdminUserAction,
   AdminUsersResponse,
@@ -722,4 +723,22 @@ export async function fetchAdminBillingEvents(
     throw await parseErrorResponse(resp);
   }
   return (await resp.json()) as AdminBillingEventsResponse;
+}
+
+export async function fetchAdminHealth(
+  fresh = false,
+  signal?: AbortSignal,
+): Promise<AdminHealthResponse> {
+  const url = fresh
+    ? `${API_BASE}/api/v1/admin/health?fresh=true`
+    : `${API_BASE}/api/v1/admin/health`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    credentials: 'include',
+    signal,
+  });
+  if (!resp.ok) {
+    throw await parseErrorResponse(resp);
+  }
+  return (await resp.json()) as AdminHealthResponse;
 }

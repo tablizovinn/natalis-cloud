@@ -9,7 +9,9 @@
 
 use crate::api::billing::BillingRuntime;
 use crate::api::saas::{AuthRuntime, require_user};
+use crate::api::telemetry::{ApiTelemetry, TelemetryErrorEntry, utc_now_rfc3339};
 use crate::api::{ApiError, AppState};
+use crate::interpreter::{LlmTelemetrySnapshot, OpenRouterKeyProbe, QueueSnapshot};
 use crate::saas::analytics::{is_allowed_client_event, record_daily_event};
 use crate::saas::billing::{CHART_PASS_ASK_CREDITS, CHART_PASS_REPORT_CREDITS};
 use crate::saas::store::{UserRecord, current_period_ym};
@@ -19,8 +21,19 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tracing::info;
 use uuid::Uuid;
+
+const VOLUME_BUDGET_MB: f64 = 500.0;
+const DB_WARN_DISK_MB: f64 = 350.0;
+const DB_FAIL_DISK_MB: f64 = 430.0;
+const DB_WARN_WAL_MB: f64 = 120.0;
+const DB_WARN_PING_MS: u64 = 250;
+const OPENROUTER_WARN_REMAINING_USD: f64 = 2.0;
+const OPENROUTER_CACHE_TTL_SECS: u64 = 15;
+const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 
 // Conservative per-call cost estimates for unit economics visibility (USD).
 const EST_FREE_PREVIEW_COST_USD: f64 = 0.0015;
@@ -733,5 +746,483 @@ pub async fn admin_billing_events_handler(
     Ok(Json(AdminBillingEventsResponse {
         events,
         subscriptions,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminHealthQuery {
+    #[serde(default)]
+    pub fresh: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminDbHealth {
+    pub status: &'static str,
+    pub ping_ms: u64,
+    pub locations_count: Option<i64>,
+    pub db_size_mb: Option<f64>,
+    pub wal_size_mb: Option<f64>,
+    pub wal_files: Option<i64>,
+    pub estimated_disk_mb: Option<f64>,
+    pub volume_budget_mb: f64,
+    pub pool_size: u32,
+    pub pool_idle: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminOpenRouterHealth {
+    pub status: &'static str,
+    pub provider_mode: &'static str,
+    pub api_key_configured: bool,
+    pub free_model: String,
+    pub pro_model: String,
+    pub fallback_model: Option<String>,
+    pub queue: QueueSnapshot,
+    pub probe: Option<OpenRouterKeyProbe>,
+    pub telemetry: LlmTelemetrySnapshot,
+    pub note: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminApiHealth {
+    pub status: &'static str,
+    pub uptime_seconds: u64,
+    pub total_requests: u64,
+    pub status_2xx_3xx: u64,
+    pub status_4xx: u64,
+    pub status_5xx: u64,
+    pub error_rate_5xx_pct: f64,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminBillingHealth {
+    pub status: &'static str,
+    pub provider: String,
+    pub configured: bool,
+    pub environment: String,
+    pub past_due_subscriptions: i64,
+    pub last_webhook_at: Option<String>,
+    pub last_webhook_event: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminIntegrationsHealth {
+    pub status: &'static str,
+    pub ephemeris_ready: bool,
+    pub ephemeris_summary: String,
+    pub resend_configured: bool,
+    pub email_sent_since_boot: u64,
+    pub email_failed_since_boot: u64,
+    pub transit_alerts_enabled: i64,
+    pub last_transit_alert_sent_at: Option<String>,
+    pub google_oauth_enabled: bool,
+    pub turnstile_enabled: bool,
+    pub photon_calls_since_boot: u64,
+    pub photon_errors_since_boot: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminHealthResponse {
+    pub overall_status: &'static str,
+    pub environment: &'static str,
+    pub checked_at_utc: String,
+    pub warnings: Vec<String>,
+    pub failures: Vec<String>,
+    pub database: AdminDbHealth,
+    pub openrouter: AdminOpenRouterHealth,
+    pub api: AdminApiHealth,
+    pub billing: AdminBillingHealth,
+    pub integrations: AdminIntegrationsHealth,
+    pub recent_errors: Vec<TelemetryErrorEntry>,
+}
+
+fn round1(val: f64) -> f64 {
+    (val * 10.0).round() / 10.0
+}
+
+fn worst_status(statuses: &[&'static str]) -> &'static str {
+    if statuses.contains(&"failure") {
+        "failure"
+    } else if statuses.contains(&"warning") {
+        "warning"
+    } else {
+        "healthy"
+    }
+}
+
+/// `GET /api/v1/admin/health` — Live service health, DB/WAL storage, and OpenRouter spend KPIs.
+pub async fn admin_health_handler(
+    State(state): State<AppState>,
+    Extension(auth_rt): Extension<AuthRuntime>,
+    Extension(billing_rt): Extension<BillingRuntime>,
+    Extension(telemetry): Extension<Arc<ApiTelemetry>>,
+    Query(query): Query<AdminHealthQuery>,
+    headers: HeaderMap,
+) -> Result<Json<AdminHealthResponse>, ApiError> {
+    let _admin = require_admin(&state, &auth_rt, &headers).await?;
+    let mut warnings: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+
+    // 1. PostgreSQL latency, row count, DB size, and WAL usage.
+    let db_started = Instant::now();
+    let db_basic = sqlx::query(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::BIGINT FROM locations) AS locations_count,
+            pg_database_size(current_database())::BIGINT AS db_size_bytes
+        "#,
+    )
+    .fetch_one(&state.pool)
+    .await;
+    let ping_ms = u64::try_from(db_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    let (database, db_ok) = match db_basic {
+        Ok(row) => {
+            let locations_count: i64 = row.get("locations_count");
+            let db_size_bytes: i64 = row.get("db_size_bytes");
+            let db_size_mb = round1((db_size_bytes as f64) / BYTES_PER_MB);
+
+            // `pg_ls_waldir()` requires superuser / pg_monitor; degrade gracefully if restricted.
+            let wal_res = sqlx::query(
+                r#"
+                SELECT
+                    COUNT(*)::BIGINT AS wal_files,
+                    COALESCE(SUM(size), 0)::BIGINT AS wal_bytes
+                FROM pg_ls_waldir()
+                "#,
+            )
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+
+            let (wal_files, wal_size_mb) = match wal_res {
+                Some(w) => {
+                    let files: i64 = w.get("wal_files");
+                    let bytes: i64 = w.get("wal_bytes");
+                    (Some(files), Some(round1((bytes as f64) / BYTES_PER_MB)))
+                }
+                None => (None, None),
+            };
+
+            let estimated_disk_mb = round1(db_size_mb + wal_size_mb.unwrap_or(0.0));
+            let db_status = if estimated_disk_mb >= DB_FAIL_DISK_MB {
+                failures.push(format!(
+                    "Database disk usage critical ({estimated_disk_mb:.1} MB / {VOLUME_BUDGET_MB:.0} MB)."
+                ));
+                "failure"
+            } else if wal_size_mb.is_some_and(|w| w >= DB_WARN_WAL_MB) {
+                if let Some(w) = wal_size_mb {
+                    warnings.push(format!(
+                        "Postgres WAL logs are elevated ({w:.1} MB). Consider trimming WAL."
+                    ));
+                }
+                "warning"
+            } else if estimated_disk_mb >= DB_WARN_DISK_MB {
+                warnings.push(format!(
+                    "Database disk usage approaching limit ({estimated_disk_mb:.1} MB / {VOLUME_BUDGET_MB:.0} MB)."
+                ));
+                "warning"
+            } else if ping_ms >= DB_WARN_PING_MS {
+                warnings.push(format!("Database ping latency elevated ({ping_ms} ms)."));
+                "warning"
+            } else {
+                "healthy"
+            };
+
+            (
+                AdminDbHealth {
+                    status: db_status,
+                    ping_ms,
+                    locations_count: Some(locations_count),
+                    db_size_mb: Some(db_size_mb),
+                    wal_size_mb,
+                    wal_files,
+                    estimated_disk_mb: Some(estimated_disk_mb),
+                    volume_budget_mb: VOLUME_BUDGET_MB,
+                    pool_size: state.pool.size(),
+                    pool_idle: state.pool.num_idle(),
+                    error: None,
+                },
+                true,
+            )
+        }
+        Err(err) => {
+            failures.push("PostgreSQL health query failed.".to_string());
+            (
+                AdminDbHealth {
+                    status: "failure",
+                    ping_ms,
+                    locations_count: None,
+                    db_size_mb: None,
+                    wal_size_mb: None,
+                    wal_files: None,
+                    estimated_disk_mb: None,
+                    volume_budget_mb: VOLUME_BUDGET_MB,
+                    pool_size: state.pool.size(),
+                    pool_idle: state.pool.num_idle(),
+                    error: Some(err.to_string()),
+                },
+                false,
+            )
+        }
+    };
+
+    // 2. OpenRouter key probe (cached 15s unless ?fresh=1).
+    let api_key_configured = state.interpreter.has_api_key();
+    let provider_mode = state.interpreter.provider_mode().as_str();
+    let llm_tel = state.interpreter.telemetry_snapshot();
+    let queue = state.interpreter.queue_snapshot();
+
+    let openrouter_probe = if state.interpreter.openrouter_key_url().is_some() {
+        if !query.fresh
+            && let Some(cached) = telemetry
+                .get_cached_openrouter(Duration::from_secs(OPENROUTER_CACHE_TTL_SECS))
+                .await
+        {
+            Some(cached)
+        } else {
+            let fresh_probe = state.interpreter.probe_openrouter_key().await;
+            if let Some(ref p) = fresh_probe {
+                telemetry.set_cached_openrouter(p.clone()).await;
+            }
+            fresh_probe
+        }
+    } else {
+        None
+    };
+
+    let mut openrouter_note = if openrouter_probe.is_some() {
+        "Live usage fetched from OpenRouter /api/v1/key (cached 15s).".to_string()
+    } else if provider_mode == "local" {
+        "Running in local LLM mode; OpenRouter balance probe disabled.".to_string()
+    } else {
+        "Custom cloud LLM URL configured; OpenRouter balance probe skipped.".to_string()
+    };
+
+    let openrouter_status = if !api_key_configured && provider_mode == "cloud" {
+        failures.push("LLM_API_KEY is not configured.".to_string());
+        "failure"
+    } else if let Some(ref p) = openrouter_probe
+        && p.disabled == Some(true)
+    {
+        failures.push("OpenRouter API key is disabled.".to_string());
+        "failure"
+    } else if let Some(ref p) = openrouter_probe
+        && !p.reachable
+    {
+        let reason = p.error.as_deref().unwrap_or("unreachable");
+        failures.push(format!("OpenRouter key probe failed: {reason}"));
+        "failure"
+    } else if let Some(ref p) = openrouter_probe
+        && p.limit_remaining_usd
+            .is_some_and(|rem| rem < OPENROUTER_WARN_REMAINING_USD)
+    {
+        if let Some(rem) = p.limit_remaining_usd {
+            warnings.push(format!(
+                "OpenRouter remaining key budget is low (${rem:.2})."
+            ));
+            openrouter_note = format!("Low remaining budget: ${rem:.2}");
+        }
+        "warning"
+    } else if llm_tel.upstream_5xx > 0
+        || llm_tel.upstream_429 > 0
+        || llm_tel.network_errors > 0
+        || llm_tel.fallback_retries > 0
+    {
+        warnings.push(format!(
+            "LLM upstream saw {} 429s, {} 5xx, {} network errors, {} fallback retries since boot.",
+            llm_tel.upstream_429,
+            llm_tel.upstream_5xx,
+            llm_tel.network_errors,
+            llm_tel.fallback_retries
+        ));
+        "warning"
+    } else {
+        "healthy"
+    };
+
+    // 3. Backend API telemetry snapshot.
+    let api_snap = telemetry.snapshot();
+    let api_status = if api_snap.total_requests >= 10 && api_snap.error_rate_5xx_pct >= 5.0 {
+        failures.push(format!(
+            "API 5xx error rate is critical ({:.2}%).",
+            api_snap.error_rate_5xx_pct
+        ));
+        "failure"
+    } else if api_snap.status_5xx > 0
+        && (api_snap.error_rate_5xx_pct >= 1.0 || api_snap.status_5xx >= 3)
+    {
+        warnings.push(format!(
+            "API recorded {} server 5xx errors ({:.2}%) since boot.",
+            api_snap.status_5xx, api_snap.error_rate_5xx_pct
+        ));
+        "warning"
+    } else {
+        "healthy"
+    };
+
+    // 4. Billing status & latest webhook.
+    let billing_provider = billing_rt.config.effective_provider().to_string();
+    let billing_configured = billing_rt.config.is_checkout_configured();
+    let billing_env = if billing_provider == "gumroad" {
+        "gumroad".to_string()
+    } else {
+        format!(
+            "dodo:{}",
+            billing_rt.config.environment.as_deref().unwrap_or("auto")
+        )
+    };
+
+    let (past_due_subscriptions, last_webhook_at, last_webhook_event) = if db_ok {
+        let past_due: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::BIGINT FROM subscriptions WHERE status = 'past_due'",
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+        let latest_ev = sqlx::query(
+            "SELECT processed_at::TEXT AS processed_at, event_name FROM billing_events ORDER BY processed_at DESC LIMIT 1",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+        let (ts, ev_name) = match latest_ev {
+            Some(r) => (Some(r.get("processed_at")), Some(r.get("event_name"))),
+            None => (None, None),
+        };
+        (past_due, ts, ev_name)
+    } else {
+        (0, None, None)
+    };
+
+    let billing_status = if !billing_configured && !auth_rt.robots_noindex {
+        warnings.push("Billing checkout is paused in production.".to_string());
+        "warning"
+    } else if past_due_subscriptions > 0 {
+        warnings.push(format!(
+            "{past_due_subscriptions} subscription(s) are currently past_due."
+        ));
+        "warning"
+    } else {
+        "healthy"
+    };
+
+    // 5. Ephemeris, Resend email, OAuth, Turnstile, Photon geocoder.
+    let ephe_status = state.ephemeris.status();
+    let ephemeris_ready = !ephe_status.required_files.is_empty();
+    let ephemeris_summary = format!(
+        "{} ({} files)",
+        ephe_status.source,
+        ephe_status.required_files.len()
+    );
+    let resend_configured = auth_rt.alerts.is_email_configured();
+
+    let (transit_alerts_enabled, last_transit_alert_sent_at) = if db_ok {
+        let row = sqlx::query(
+            "SELECT COUNT(*) FILTER (WHERE enabled = TRUE)::BIGINT AS enabled_cnt, MAX(last_sent_at)::TEXT AS last_sent FROM transit_alert_prefs",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+        match row {
+            Some(r) => (r.get("enabled_cnt"), r.get("last_sent")),
+            None => (0, None),
+        }
+    } else {
+        (0, None)
+    };
+
+    let integrations_status = if !ephemeris_ready {
+        failures.push("Swiss Ephemeris data files are not loaded.".to_string());
+        "failure"
+    } else if api_snap.email_failed > 0 {
+        warnings.push(format!(
+            "{} Resend email delivery error(s) recorded since boot.",
+            api_snap.email_failed
+        ));
+        "warning"
+    } else if !resend_configured && !auth_rt.robots_noindex {
+        warnings.push("Resend email is not configured in production.".to_string());
+        "warning"
+    } else {
+        "healthy"
+    };
+
+    let overall_status = worst_status(&[
+        database.status,
+        openrouter_status,
+        api_status,
+        billing_status,
+        integrations_status,
+    ]);
+
+    Ok(Json(AdminHealthResponse {
+        overall_status,
+        environment: if auth_rt.robots_noindex {
+            "staging"
+        } else {
+            "production"
+        },
+        checked_at_utc: utc_now_rfc3339(),
+        warnings,
+        failures,
+        database,
+        openrouter: AdminOpenRouterHealth {
+            status: openrouter_status,
+            provider_mode,
+            api_key_configured,
+            free_model: state
+                .interpreter
+                .model_for_tier(crate::interpreter::AiTier::Free)
+                .to_string(),
+            pro_model: state
+                .interpreter
+                .model_for_tier(crate::interpreter::AiTier::Pro)
+                .to_string(),
+            fallback_model: state.interpreter.fallback_model().map(str::to_string),
+            queue,
+            probe: openrouter_probe,
+            telemetry: llm_tel,
+            note: openrouter_note,
+        },
+        api: AdminApiHealth {
+            status: api_status,
+            uptime_seconds: api_snap.uptime_seconds,
+            total_requests: api_snap.total_requests,
+            status_2xx_3xx: api_snap.status_2xx_3xx,
+            status_4xx: api_snap.status_4xx,
+            status_5xx: api_snap.status_5xx,
+            error_rate_5xx_pct: api_snap.error_rate_5xx_pct,
+            avg_latency_ms: api_snap.avg_latency_ms,
+        },
+        billing: AdminBillingHealth {
+            status: billing_status,
+            provider: billing_provider,
+            configured: billing_configured,
+            environment: billing_env,
+            past_due_subscriptions,
+            last_webhook_at,
+            last_webhook_event,
+        },
+        integrations: AdminIntegrationsHealth {
+            status: integrations_status,
+            ephemeris_ready,
+            ephemeris_summary,
+            resend_configured,
+            email_sent_since_boot: api_snap.email_sent,
+            email_failed_since_boot: api_snap.email_failed,
+            transit_alerts_enabled,
+            last_transit_alert_sent_at,
+            google_oauth_enabled: auth_rt.google_oauth.is_enabled(),
+            turnstile_enabled: auth_rt.turnstile.is_enabled(),
+            photon_calls_since_boot: api_snap.photon_calls,
+            photon_errors_since_boot: api_snap.photon_errors,
+        },
+        recent_errors: api_snap.recent_errors,
     }))
 }

@@ -6,6 +6,7 @@
 //! - `POST /api/v1/alerts/transits/send-test` — Send or preview weekly digest (Pro only)
 
 use crate::api::saas::{AuthRuntime, require_user};
+use crate::api::telemetry::ApiTelemetry;
 use crate::api::{ApiError, AppState};
 use crate::saas::alerts::{
     AlertError, AlertsConfig, TransitAlertPref, WeeklyPeakTransitHit, build_unsubscribe_url,
@@ -18,6 +19,7 @@ use axum::extract::{Extension, Query, State};
 use axum::http::{HeaderMap, Method};
 use axum::response::{Html, IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -154,6 +156,7 @@ pub async fn send_test_transit_digest_handler(
     State(state): State<AppState>,
     Extension(auth_rt): Extension<AuthRuntime>,
     Extension(alerts_rt): Extension<AlertsRuntime>,
+    Extension(telemetry): Extension<Arc<ApiTelemetry>>,
     headers: HeaderMap,
 ) -> Result<Json<SendTestDigestResponse>, ApiError> {
     let user = require_user(&state, &auth_rt, &headers).await?;
@@ -188,7 +191,7 @@ pub async fn send_test_transit_digest_handler(
     let hit_count = digest.hits.len();
 
     if alerts_rt.config.is_email_configured() {
-        send_resend_email(
+        match send_resend_email(
             &alerts_rt.http,
             &alerts_rt.config,
             &user.email,
@@ -196,7 +199,14 @@ pub async fn send_test_transit_digest_handler(
             unsub_url.as_deref(),
         )
         .await
-        .map_err(map_alert_error)?;
+        {
+            Ok(()) => telemetry.record_email(true, None),
+            Err(err) => {
+                let msg = err.to_string();
+                telemetry.record_email(false, Some(&msg));
+                return Err(map_alert_error(err));
+            }
+        }
         let _ = mark_alert_sent(&state.pool, user.id).await;
         Ok(Json(SendTestDigestResponse {
             ok: true,

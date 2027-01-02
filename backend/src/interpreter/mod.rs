@@ -36,8 +36,8 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
@@ -190,6 +190,53 @@ pub struct QueueSnapshot {
     pub queued: usize,
 }
 
+/// Lifetime LLM upstream reliability counters since process boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmTelemetrySnapshot {
+    pub requests_ok: u64,
+    pub upstream_429: u64,
+    pub upstream_5xx: u64,
+    pub fallback_retries: u64,
+    pub network_errors: u64,
+    pub last_error: Option<String>,
+}
+
+/// Live OpenRouter API key consumption & limit status from `GET /api/v1/key`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenRouterKeyProbe {
+    pub reachable: bool,
+    pub http_status: Option<u16>,
+    pub latency_ms: u64,
+    pub label: Option<String>,
+    pub usage_total_usd: Option<f64>,
+    pub usage_daily_usd: Option<f64>,
+    pub usage_weekly_usd: Option<f64>,
+    pub usage_monthly_usd: Option<f64>,
+    pub limit_usd: Option<f64>,
+    pub limit_remaining_usd: Option<f64>,
+    pub is_free_tier: Option<bool>,
+    pub disabled: Option<bool>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenRouterKeyEnvelope {
+    data: OpenRouterKeyData,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OpenRouterKeyData {
+    label: Option<String>,
+    limit: Option<f64>,
+    limit_remaining: Option<f64>,
+    usage: Option<f64>,
+    usage_daily: Option<f64>,
+    usage_weekly: Option<f64>,
+    usage_monthly: Option<f64>,
+    is_free_tier: Option<bool>,
+    disabled: Option<bool>,
+}
+
 /// Errors returned before an SSE stream begins (always mapped to HTTP `503` — zero fallbacks).
 #[derive(Debug, Error)]
 pub enum InterpreterError {
@@ -225,6 +272,12 @@ pub struct LlmInterpreter {
     max_concurrency: usize,
     active_streams: Arc<AtomicUsize>,
     queued_streams: Arc<AtomicUsize>,
+    requests_ok: Arc<AtomicU64>,
+    upstream_429: Arc<AtomicU64>,
+    upstream_5xx: Arc<AtomicU64>,
+    fallback_retries: Arc<AtomicU64>,
+    network_errors: Arc<AtomicU64>,
+    last_error: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl LlmInterpreter {
@@ -266,6 +319,12 @@ impl LlmInterpreter {
             max_concurrency: clamped,
             active_streams: Arc::new(AtomicUsize::new(0)),
             queued_streams: Arc::new(AtomicUsize::new(0)),
+            requests_ok: Arc::new(AtomicU64::new(0)),
+            upstream_429: Arc::new(AtomicU64::new(0)),
+            upstream_5xx: Arc::new(AtomicU64::new(0)),
+            fallback_retries: Arc::new(AtomicU64::new(0)),
+            network_errors: Arc::new(AtomicU64::new(0)),
+            last_error: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -315,6 +374,163 @@ impl LlmInterpreter {
             max_concurrency: self.max_concurrency,
             active: self.active_streams.load(Ordering::Relaxed),
             queued: self.queued_streams.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Return lifetime LLM upstream reliability counters since boot.
+    #[must_use]
+    pub fn telemetry_snapshot(&self) -> LlmTelemetrySnapshot {
+        let last_error = self.last_error.lock().ok().and_then(|g| g.clone());
+        LlmTelemetrySnapshot {
+            requests_ok: self.requests_ok.load(Ordering::Relaxed),
+            upstream_429: self.upstream_429.load(Ordering::Relaxed),
+            upstream_5xx: self.upstream_5xx.load(Ordering::Relaxed),
+            fallback_retries: self.fallback_retries.load(Ordering::Relaxed),
+            network_errors: self.network_errors.load(Ordering::Relaxed),
+            last_error,
+        }
+    }
+
+    fn record_last_error(&self, msg: String) {
+        let clipped: String = msg
+            .chars()
+            .map(|c| {
+                if c == '\n' || c == '\r' || c == '\t' {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .take(140)
+            .collect();
+        if let Ok(mut guard) = self.last_error.lock() {
+            *guard = Some(clipped);
+        }
+    }
+
+    /// Return the OpenRouter `/api/v1/key` URL when running in cloud mode against OpenRouter.
+    #[must_use]
+    pub fn openrouter_key_url(&self) -> Option<String> {
+        if self.provider_mode != LlmProviderMode::Cloud {
+            return None;
+        }
+        if self
+            .llm_api_url
+            .to_ascii_lowercase()
+            .contains("openrouter.ai")
+        {
+            Some("https://openrouter.ai/api/v1/key".to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Probe OpenRouter `GET /api/v1/key` to retrieve real USD usage and remaining key budget.
+    /// Returns `None` when not configured for OpenRouter cloud mode.
+    pub async fn probe_openrouter_key(&self) -> Option<OpenRouterKeyProbe> {
+        let url = self.openrouter_key_url()?;
+        let Some(ref key) = self.api_key else {
+            return Some(OpenRouterKeyProbe {
+                reachable: false,
+                http_status: None,
+                latency_ms: 0,
+                label: None,
+                usage_total_usd: None,
+                usage_daily_usd: None,
+                usage_weekly_usd: None,
+                usage_monthly_usd: None,
+                limit_usd: None,
+                limit_remaining_usd: None,
+                is_free_tier: None,
+                disabled: None,
+                error: Some("LLM_API_KEY not configured".to_string()),
+            });
+        };
+
+        let started = Instant::now();
+        let resp = self
+            .http_client
+            .get(&url)
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await;
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        let resp = match resp {
+            Ok(r) => r,
+            Err(err) => {
+                return Some(OpenRouterKeyProbe {
+                    reachable: false,
+                    http_status: None,
+                    latency_ms,
+                    label: None,
+                    usage_total_usd: None,
+                    usage_daily_usd: None,
+                    usage_weekly_usd: None,
+                    usage_monthly_usd: None,
+                    limit_usd: None,
+                    limit_remaining_usd: None,
+                    is_free_tier: None,
+                    disabled: None,
+                    error: Some(err.to_string()),
+                });
+            }
+        };
+
+        let status = resp.status().as_u16();
+        if !resp.status().is_success() {
+            return Some(OpenRouterKeyProbe {
+                reachable: false,
+                http_status: Some(status),
+                latency_ms,
+                label: None,
+                usage_total_usd: None,
+                usage_daily_usd: None,
+                usage_weekly_usd: None,
+                usage_monthly_usd: None,
+                limit_usd: None,
+                limit_remaining_usd: None,
+                is_free_tier: None,
+                disabled: None,
+                error: Some(format!("OpenRouter returned HTTP {status}")),
+            });
+        }
+
+        match resp.json::<OpenRouterKeyEnvelope>().await {
+            Ok(envelope) => {
+                let d = envelope.data;
+                Some(OpenRouterKeyProbe {
+                    reachable: true,
+                    http_status: Some(status),
+                    latency_ms,
+                    label: d.label,
+                    usage_total_usd: d.usage,
+                    usage_daily_usd: d.usage_daily,
+                    usage_weekly_usd: d.usage_weekly,
+                    usage_monthly_usd: d.usage_monthly,
+                    limit_usd: d.limit,
+                    limit_remaining_usd: d.limit_remaining,
+                    is_free_tier: d.is_free_tier,
+                    disabled: d.disabled,
+                    error: None,
+                })
+            }
+            Err(err) => Some(OpenRouterKeyProbe {
+                reachable: false,
+                http_status: Some(status),
+                latency_ms,
+                label: None,
+                usage_total_usd: None,
+                usage_daily_usd: None,
+                usage_weekly_usd: None,
+                usage_monthly_usd: None,
+                limit_usd: None,
+                limit_remaining_usd: None,
+                is_free_tier: None,
+                disabled: None,
+                error: Some(format!("Failed to parse OpenRouter key payload: {err}")),
+            }),
         }
     }
 
@@ -699,6 +915,7 @@ impl LlmInterpreter {
                 if let Some(ref fallback) = self.fallback_model
                     && fallback != &active_body.model
                 {
+                    self.fallback_retries.fetch_add(1, Ordering::Relaxed);
                     warn!(
                         primary_model = %active_body.model,
                         fallback_model = %fallback,
@@ -736,17 +953,28 @@ impl LlmInterpreter {
             request = request.header("X-Title", app_name);
         }
 
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| InterpreterError::UpstreamUnavailable {
-                endpoint: self.llm_api_url.clone(),
-                reason: e.to_string(),
-            })?;
+        let resp = match request.send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                self.network_errors.fetch_add(1, Ordering::Relaxed);
+                self.record_last_error(format!("network: {e}"));
+                return Err(InterpreterError::UpstreamUnavailable {
+                    endpoint: self.llm_api_url.clone(),
+                    reason: e.to_string(),
+                });
+            }
+        };
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
+            if status == 429 {
+                self.upstream_429.fetch_add(1, Ordering::Relaxed);
+                self.record_last_error(format!("HTTP 429 from {}", req_body.model));
+            } else if status >= 500 {
+                self.upstream_5xx.fetch_add(1, Ordering::Relaxed);
+                self.record_last_error(format!("HTTP {status} from {}", req_body.model));
+            }
             return Err(InterpreterError::UpstreamHttpError {
                 endpoint: self.llm_api_url.clone(),
                 status,
@@ -754,6 +982,7 @@ impl LlmInterpreter {
             });
         }
 
+        self.requests_ok.fetch_add(1, Ordering::Relaxed);
         Ok(resp)
     }
 
@@ -1361,5 +1590,95 @@ impl QueuedCounterGuard {
 impl Drop for QueuedCounterGuard {
     fn drop(&mut self) {
         self.queued.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    #[test]
+    fn openrouter_key_url_matches_cloud_openrouter_only() {
+        let client = reqwest::Client::new();
+        let or_interp = LlmInterpreter::from_config(
+            LlmConfig::cloud(
+                DEFAULT_OPENROUTER_API_URL.to_string(),
+                Some("sk-test".to_string()),
+                DEFAULT_FREE_MODEL.to_string(),
+                DEFAULT_PRO_MODEL.to_string(),
+                None,
+                4,
+            ),
+            client.clone(),
+        );
+        assert_eq!(
+            or_interp.openrouter_key_url().as_deref(),
+            Some("https://openrouter.ai/api/v1/key")
+        );
+
+        let local_interp = LlmInterpreter::new(
+            "http://127.0.0.1:8080/v1/chat/completions".to_string(),
+            "local".to_string(),
+            client.clone(),
+            1,
+        );
+        assert!(local_interp.openrouter_key_url().is_none());
+
+        let other_cloud = LlmInterpreter::from_config(
+            LlmConfig::cloud(
+                "https://api.example.com/v1/chat/completions".to_string(),
+                Some("sk-test".to_string()),
+                "m1".to_string(),
+                "m2".to_string(),
+                None,
+                4,
+            ),
+            client,
+        );
+        assert!(other_cloud.openrouter_key_url().is_none());
+    }
+
+    #[test]
+    fn parses_openrouter_key_payload_with_null_and_numeric_limits() {
+        let raw_null_limit = r#"{
+            "data": {
+                "label": "Natalis Prod",
+                "limit": null,
+                "limit_remaining": null,
+                "usage": 1.2345,
+                "usage_daily": 0.12,
+                "usage_weekly": 0.56,
+                "usage_monthly": 1.23,
+                "is_free_tier": false,
+                "disabled": false
+            }
+        }"#;
+        let env1: OpenRouterKeyEnvelope = match serde_json::from_str(raw_null_limit) {
+            Ok(v) => v,
+            Err(e) => panic!("failed to parse null-limit payload: {e}"),
+        };
+        assert_eq!(env1.data.label.as_deref(), Some("Natalis Prod"));
+        assert!(env1.data.limit.is_none());
+        assert!(env1.data.limit_remaining.is_none());
+        assert_eq!(env1.data.disabled, Some(false));
+        assert!(env1.data.usage.is_some_and(|v| (v - 1.2345).abs() < 1e-6));
+
+        let raw_capped = r#"{
+            "data": {
+                "label": "Natalis Staging",
+                "limit": 10.0,
+                "limit_remaining": 8.75,
+                "usage": 1.25
+            }
+        }"#;
+        let env2: OpenRouterKeyEnvelope = match serde_json::from_str(raw_capped) {
+            Ok(v) => v,
+            Err(e) => panic!("failed to parse capped payload: {e}"),
+        };
+        assert!(
+            env2.data
+                .limit_remaining
+                .is_some_and(|v| (v - 8.75).abs() < 1e-6)
+        );
     }
 }

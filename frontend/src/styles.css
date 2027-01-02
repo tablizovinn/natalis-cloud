@@ -4687,6 +4687,183 @@ button {
   gap: 0.3rem;
 }
 
+.admin-badge-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.admin-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+
+.admin-health-healthy {
+  color: #38d39f;
+  background: rgba(56, 211, 159, 0.12);
+  border-color: rgba(56, 211, 159, 0.42);
+}
+
+.admin-health-warning {
+  color: #f5cb5c;
+  background: rgba(245, 203, 92, 0.14);
+  border-color: rgba(245, 203, 92, 0.48);
+}
+
+.admin-health-failure {
+  color: #ff5d73;
+  background: rgba(255, 93, 115, 0.14);
+  border-color: rgba(255, 93, 115, 0.52);
+}
+
+.admin-health-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+}
+
+.admin-health-banner-healthy {
+  background: rgba(56, 211, 159, 0.08);
+  border-color: rgba(56, 211, 159, 0.36);
+}
+
+.admin-health-banner-warning {
+  background: rgba(245, 203, 92, 0.09);
+  border-color: rgba(245, 203, 92, 0.4);
+}
+
+.admin-health-banner-failure {
+  background: rgba(255, 93, 115, 0.1);
+  border-color: rgba(255, 93, 115, 0.45);
+}
+
+.admin-health-checked {
+  font-size: 0.76rem;
+  margin-top: 0.25rem;
+}
+
+.admin-health-issues {
+  margin: 0.45rem 0 0;
+  padding-left: 1.15rem;
+  font-size: 0.82rem;
+  color: #f8fafc;
+}
+
+.admin-auto-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.admin-service-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+@media (max-width: 860px) {
+  .admin-service-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-service-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.admin-card-warning {
+  border-color: rgba(245, 203, 92, 0.38);
+}
+
+.admin-card-failure {
+  border-color: rgba(255, 93, 115, 0.45);
+}
+
+.admin-service-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-service-head h3 {
+  margin: 0;
+}
+
+.admin-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.9rem;
+}
+
+.admin-metric-grid strong {
+  display: block;
+  font-size: 0.94rem;
+  color: #f8fafc;
+  margin-top: 0.12rem;
+}
+
+.admin-service-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.74rem;
+  color: #94a3b8;
+  border-top: 1px solid var(--hairline);
+  padding-top: 0.6rem;
+  word-break: break-word;
+}
+
+.admin-service-note {
+  font-size: 0.75rem;
+  margin: 0;
+}
+
+.admin-storage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.admin-storage-bar {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.admin-storage-healthy {
+  background: linear-gradient(90deg, #22c55e, #38d39f);
+}
+
+.admin-storage-warning {
+  background: linear-gradient(90deg, #eab308, #f5cb5c);
+}
+
+.admin-storage-failure {
+  background: linear-gradient(90deg, #f43f5e, #ff5d73);
+}
+
 /* Google OAuth 2.0 & Email Verification OTP */
 .btn-google-oauth {
   display: inline-flex;

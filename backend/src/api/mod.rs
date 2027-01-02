@@ -18,10 +18,11 @@ pub mod billing;
 pub mod rate_limit;
 pub mod saas;
 pub mod seo;
+pub mod telemetry;
 
 use crate::api::admin::{
-    admin_billing_events_handler, admin_overview_handler, admin_user_action_handler,
-    admin_users_handler, record_client_event_handler,
+    admin_billing_events_handler, admin_health_handler, admin_overview_handler,
+    admin_user_action_handler, admin_users_handler, record_client_event_handler,
 };
 use crate::api::alerts::{
     AlertsRuntime, get_transit_alerts_handler, send_test_transit_digest_handler,
@@ -39,6 +40,7 @@ use crate::api::saas::{
     login_handler, logout_handler, me_handler, register_handler, resend_verification_handler,
     serve_reading_with_saas, verify_email_handler,
 };
+use crate::api::telemetry::{ApiTelemetry, telemetry_middleware};
 use crate::astrology::composite::{CompositeChart, CompositeRequest, compute_composite_chart};
 use crate::astrology::config::{NodeMode, OrbTable};
 use crate::astrology::progressions::{
@@ -322,6 +324,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
             get(unsubscribe_transit_alerts_handler).post(unsubscribe_transit_alerts_handler),
         )
         .route("/api/v1/admin/overview", get(admin_overview_handler))
+        .route("/api/v1/admin/health", get(admin_health_handler))
         .route("/api/v1/admin/users", get(admin_users_handler))
         .route(
             "/api/v1/admin/users/{id}/action",
@@ -357,6 +360,7 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         config: config.alerts.clone(),
         http: shared_http,
     };
+    let telemetry = Arc::new(ApiTelemetry::new());
 
     let mut router = Router::new()
         .route("/api/v1/health", get(health_handler))
@@ -371,6 +375,11 @@ pub fn build_router(state: AppState, config: &ApiConfig) -> Router {
         .layer(Extension(auth_runtime))
         .layer(Extension(billing_runtime))
         .layer(Extension(alerts_runtime))
+        .layer(Extension(Arc::clone(&telemetry)))
+        .layer(middleware::from_fn_with_state(
+            telemetry,
+            telemetry_middleware,
+        ))
         .with_state(state);
 
     if let Some(ref dist_dir) = config.frontend_dist {
@@ -730,6 +739,7 @@ pub struct LocationSearchResponse {
 
 async fn search_locations_handler(
     State(state): State<AppState>,
+    Extension(telemetry): Extension<Arc<ApiTelemetry>>,
     Query(params): Query<LocationSearchParams>,
 ) -> Result<Json<LocationSearchResponse>, ApiError> {
     let trimmed = params.q.trim();
@@ -762,6 +772,7 @@ async fn search_locations_handler(
     if !strong_local_match && char_len >= 3 {
         let osm_hits =
             search_photon_fallback(&state.pool, trimmed, limit.clamp(1, 8) as usize).await;
+        telemetry.record_photon(true, None);
         if !osm_hits.is_empty() {
             used_osm = true;
             let mut merged: Vec<LocationRecord> = Vec::with_capacity(clamped_limit);

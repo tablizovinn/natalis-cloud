@@ -910,3 +910,108 @@ export interface AdminBillingEventsResponse {
   events: AdminBillingEventRow[];
   subscriptions: AdminSubscriptionRow[];
 }
+
+export type HealthLevel = 'healthy' | 'warning' | 'failure';
+
+export interface TelemetryErrorEntry {
+  timestamp_utc: string;
+  service: string;
+  code: string;
+  summary: string;
+}
+
+export interface OpenRouterKeyProbe {
+  reachable: boolean;
+  http_status: number | null;
+  latency_ms: number;
+  label: string | null;
+  usage_total_usd: number | null;
+  usage_daily_usd: number | null;
+  usage_weekly_usd: number | null;
+  usage_monthly_usd: number | null;
+  limit_usd: number | null;
+  limit_remaining_usd: number | null;
+  is_free_tier: boolean | null;
+  disabled: boolean | null;
+  error: string | null;
+}
+
+export interface LlmTelemetrySnapshot {
+  requests_ok: number;
+  upstream_429: number;
+  upstream_5xx: number;
+  fallback_retries: number;
+  network_errors: number;
+  last_error: string | null;
+}
+
+export interface AdminHealthResponse {
+  overall_status: HealthLevel;
+  environment: 'production' | 'staging';
+  checked_at_utc: string;
+  warnings: string[];
+  failures: string[];
+  database: {
+    status: HealthLevel;
+    ping_ms: number;
+    locations_count: number | null;
+    db_size_mb: number | null;
+    wal_size_mb: number | null;
+    wal_files: number | null;
+    estimated_disk_mb: number | null;
+    volume_budget_mb: number;
+    pool_size: number;
+    pool_idle: number;
+    error: string | null;
+  };
+  openrouter: {
+    status: HealthLevel;
+    provider_mode: string;
+    api_key_configured: boolean;
+    free_model: string;
+    pro_model: string;
+    fallback_model: string | null;
+    queue: {
+      max_concurrency: number;
+      active: number;
+      queued: number;
+    };
+    probe: OpenRouterKeyProbe | null;
+    telemetry: LlmTelemetrySnapshot;
+    note: string;
+  };
+  api: {
+    status: HealthLevel;
+    uptime_seconds: number;
+    total_requests: number;
+    status_2xx_3xx: number;
+    status_4xx: number;
+    status_5xx: number;
+    error_rate_5xx_pct: number;
+    avg_latency_ms: number;
+  };
+  billing: {
+    status: HealthLevel;
+    provider: string;
+    configured: boolean;
+    environment: string;
+    past_due_subscriptions: number;
+    last_webhook_at: string | null;
+    last_webhook_event: string | null;
+  };
+  integrations: {
+    status: HealthLevel;
+    ephemeris_ready: boolean;
+    ephemeris_summary: string;
+    resend_configured: boolean;
+    email_sent_since_boot: number;
+    email_failed_since_boot: number;
+    transit_alerts_enabled: number;
+    last_transit_alert_sent_at: string | null;
+    google_oauth_enabled: boolean;
+    turnstile_enabled: boolean;
+    photon_calls_since_boot: number;
+    photon_errors_since_boot: number;
+  };
+  recent_errors: TelemetryErrorEntry[];
+}
